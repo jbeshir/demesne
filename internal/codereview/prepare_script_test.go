@@ -40,8 +40,8 @@ git checkout -q feature
 `
 
 // runPrepareScript runs prepare.sh from $REVIEW against $REPO's $HEAD with
-// the default base, returning its exit code.
-const runPrepareScript = `sh "$REVIEW/prepare.sh" "$REVIEW" "$REPO" "" "$HEAD"`
+// the default base, then deps.sh, returning the first failing exit code.
+const runPrepareScript = `sh "$REVIEW/prepare.sh" "$REVIEW" "$REPO" "" "$HEAD" && sh "$REVIEW/deps.sh" "$REVIEW"`
 
 // requirePrepareTools skips when the script's tools are missing.
 func requirePrepareTools(t *testing.T) {
@@ -69,7 +69,7 @@ func runShell(t *testing.T, script string, env ...string) int {
 	return 0
 }
 
-// preparedFixture builds the fixture repository and runs prepare.sh for
+// preparedFixture builds the fixture repository and runs prepare.sh and deps.sh for
 // head, returning the review directory and the script's exit code.
 func preparedFixture(t *testing.T, head string) (review string, marker string, code int) {
 	t.Helper()
@@ -80,6 +80,7 @@ func preparedFixture(t *testing.T, head string) (review string, marker string, c
 	gitEnv := []string{"HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "REPO=" + repo, "MARKER=" + marker}
 	require.Zero(t, runShell(t, prepareFixtureRepo, gitEnv...))
 	writeTestFile(t, filepath.Join(review, prepareScriptName), string(prepareScript))
+	writeTestFile(t, filepath.Join(review, depsScriptName), string(depsScript))
 	code = runShell(t, runPrepareScript, append(gitEnv, "REVIEW="+review, "HEAD="+head)...)
 	return review, marker, code
 }

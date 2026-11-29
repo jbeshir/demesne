@@ -120,6 +120,32 @@ func TestRun_PrepareOtherExit_PrepareErrorWithStderr(t *testing.T) {
 	assert.Equal(t, "fatal: not a git repository", prepErr.Stderr)
 }
 
+func TestRun_ResolvesDependenciesAfterCheckout(t *testing.T) {
+	exec := newExecutor(t, defaultPrepareFixture(), map[string]stageHandler{stageGeneralist: answer(t)})
+	var got Invocation
+	exec.deps = func(inv Invocation) int { got = inv; return 0 }
+	paths := testPaths(t, t.TempDir())
+
+	_, err := Run(t.Context(), exec, paths, quickRequest())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{prepareScriptName, depsScriptName}, exec.scriptCalls)
+	assert.Equal(t, []string{"sh", paths.ReviewSandbox + "/deps.sh", paths.ReviewSandbox}, got.Argv)
+	assert.Equal(t, depsScript, readTestFile(t, paths.ReviewHost, depsScriptName))
+}
+
+func TestRun_DepsScriptFailureIsPrepareError(t *testing.T) {
+	exec := newExecutor(t, defaultPrepareFixture(), nil)
+	exec.deps = exitPrepare(t, 13, "cd: head: No such file or directory\n")
+	_, err := Run(t.Context(), exec, testPaths(t, t.TempDir()), quickRequest())
+
+	var prepErr *PrepareError
+	require.ErrorAs(t, err, &prepErr)
+	assert.Equal(t, 13, prepErr.ExitCode)
+	assert.Equal(t, "cd: head: No such file or directory", prepErr.Stderr)
+	assert.Zero(t, exec.stageCallCount())
+}
+
 func TestRun_InvalidRequestRunsNothing(t *testing.T) {
 	cases := []struct {
 		name string

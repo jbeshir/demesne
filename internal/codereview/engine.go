@@ -124,18 +124,7 @@ func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, 
 	}
 	defer dirs.close()
 
-	prep, err := prepare(ctx, exec, dirs, paths, req)
-	if err != nil {
-		return Result{}, err
-	}
-	store, err := openCheckpointStore(paths.CacheHost, cacheKey(cacheKeyInput{
-		RepoIdentity:  paths.RepoIdentity,
-		BaseSHA:       prep.BaseSHA,
-		HeadSHA:       prep.HeadSHA,
-		Mode:          req.Mode,
-		Provider:      req.Agent.Name(),
-		PromptsDigest: promptsDigest,
-	}))
+	prep, store, err := prepareReview(ctx, exec, dirs, paths, req)
 	if err != nil {
 		return Result{}, err
 	}

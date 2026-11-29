@@ -17,6 +17,11 @@ import (
 //go:embed prepare.sh
 var prepareScript []byte
 
+// depsScript is the in-sandbox dependency resolution step (see deps.sh).
+//
+//go:embed deps.sh
+var depsScript []byte
+
 // assets are the prompts and stage output schemas copied into each review
 // directory, where the stages read them.
 //
@@ -28,6 +33,7 @@ const (
 	promptsDir        = "prompts"
 	schemasDir        = "schemas"
 	prepareScriptName = "prepare.sh"
+	depsScriptName    = "deps.sh"
 	contextPrompt     = "_context.md"
 	generalistPrompt  = "finder_generalist.md"
 	designPrompt      = "finder_design.md"
@@ -42,7 +48,7 @@ const (
 )
 
 // promptsDigest is the sha256 over every embedded asset and the prepare
-// script, so editing any of them invalidates earlier checkpoints.
+// and deps scripts, so editing any of them invalidates earlier checkpoints.
 var promptsDigest = digestAssets()
 
 // compactSchemas holds each embedded schema compacted for inline argv use.
@@ -51,6 +57,7 @@ var compactSchemas = loadCompactSchemas()
 func digestAssets() string {
 	h := sha256.New()
 	h.Write(prepareScript)
+	h.Write(depsScript)
 	err := fs.WalkDir(assets, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -89,11 +96,13 @@ func loadCompactSchemas() map[string]json.RawMessage {
 	return out
 }
 
-// writeAssets copies the prepare script, prompts and schemas into the
-// review directory.
+// writeAssets copies the prepare and deps scripts, prompts and schemas into
+// the review directory.
 func writeAssets(review *os.Root) error {
-	if err := review.WriteFile(prepareScriptName, prepareScript, filePerm); err != nil {
-		return fmt.Errorf("write %s: %w", prepareScriptName, err)
+	for name, data := range map[string][]byte{prepareScriptName: prepareScript, depsScriptName: depsScript} {
+		if err := review.WriteFile(name, data, filePerm); err != nil {
+			return fmt.Errorf("write %s: %w", name, err)
+		}
 	}
 	for _, dir := range []string{promptsDir, schemasDir} {
 		if err := copyAssetDir(review, dir); err != nil {

@@ -63,6 +63,7 @@ Everything is written to `output_dir` (the job's `/out`):
 | `progress.log` | One timestamped line per stage event; this is the `sandbox_status` stdout tail for a background review. |
 | `stages/<id>/` | Each stage's `transcript.jsonl`, `stderr.log` and parsed `output.json`. |
 | `prepare.log`, `prepare.stderr.log` | The prepare script's output. |
+| `deps.log`, `deps.stderr.log` | The dependency resolution script's output. |
 | `usage.json`, `usage.jsonl`, `results.json` | Usage and cost, as for `sandbox_agent` (`results.json` `tool` is `sandbox_code_review`). |
 
 Each element of `findings.json`:

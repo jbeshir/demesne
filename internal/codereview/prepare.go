@@ -97,7 +97,7 @@ type InstructionsFile struct {
 	Found bool   `json:"found"`
 }
 
-// resolvedEcosystems are the ecosystems prepare.sh may resolve, in the
+// resolvedEcosystems are the ecosystems deps.sh may resolve, in the
 // order it tries them.
 var resolvedEcosystems = []string{"go", "npm"}
 
@@ -108,7 +108,8 @@ var unresolvedEcosystems = []struct{ ecosystem, lockfile string }{
 	{"yarn", "yarn.lock"},
 }
 
-// Review-directory files written by prepare.sh or the host after it.
+// Review-directory files written by prepare.sh, deps.sh or the host after
+// them, and the scripts' logs in the out directory.
 const (
 	diffFileName   = "pr.diff"
 	metaDir        = "meta"
@@ -116,6 +117,8 @@ const (
 	contextFile    = "meta/context.md"
 	prepareLogName = "prepare.log"
 	prepareErrName = "prepare.stderr.log"
+	depsLogName    = "deps.log"
+	depsErrName    = "deps.stderr.log"
 	defaultHeadRev = "HEAD"
 )
 
@@ -126,11 +129,51 @@ type preparation struct {
 	contextDigest string
 }
 
-// prepare writes the review assets, runs prepare.sh in the sandbox, then
-// assembles prepare.json and meta/context.md on the host.
-func prepare(ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request) (preparation, error) {
+// revisions is what prepare.sh resolved: the commits and the files the
+// diff between them changes.
+type revisions struct {
+	HeadSHA, BaseSHA, BaseRef string
+	ChangedFiles              []string
+}
+
+// prepareReview prepares the review directory: it checks out the trees,
+// opens the review's checkpoint store, resolves dependencies, then writes
+// prepare.json and meta/context.md. The caller closes the returned store.
+func prepareReview(
+	ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request,
+) (preparation, checkpointStore, error) {
+	rev, err := checkoutTrees(ctx, exec, dirs, paths, req)
+	if err != nil {
+		return preparation{}, checkpointStore{}, err
+	}
+	store, err := openCheckpointStore(paths.CacheHost, cacheKey(cacheKeyInput{
+		RepoIdentity:  paths.RepoIdentity,
+		BaseSHA:       rev.BaseSHA,
+		HeadSHA:       rev.HeadSHA,
+		Mode:          req.Mode,
+		Provider:      req.Agent.Name(),
+		PromptsDigest: promptsDigest,
+	}))
+	if err != nil {
+		return preparation{}, checkpointStore{}, err
+	}
+	if err := resolveDependencies(ctx, exec, dirs, paths); err != nil {
+		store.close()
+		return preparation{}, checkpointStore{}, err
+	}
+	prep, err := writePrepared(dirs, assemblePrepare(dirs.review, rev, req))
+	if err != nil {
+		store.close()
+		return preparation{}, checkpointStore{}, err
+	}
+	return prep, store, nil
+}
+
+// checkoutTrees writes the review assets and runs prepare.sh in the sandbox,
+// which resolves the commits, writes the diff and checks out the trees.
+func checkoutTrees(ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request) (revisions, error) {
 	if err := writeAssets(dirs.review); err != nil {
-		return preparation{}, err
+		return revisions{}, err
 	}
 	head := req.Head
 	if head == "" {
@@ -146,20 +189,56 @@ func prepare(ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, r
 		Stderr: path.Join(paths.OutSandbox, prepareErrName),
 	})
 	if err != nil {
-		return preparation{}, fmt.Errorf("run review prepare: %w", err)
+		return revisions{}, fmt.Errorf("run review prepare: %w", err)
 	}
 	if code != 0 {
-		return preparation{}, prepareFailure(dirs.out, code)
+		return revisions{}, prepareFailure(dirs.out, prepareErrName, code)
 	}
-	prep, err := assemblePrepare(dirs.review, req.Instructions, req.References)
-	if err != nil {
-		return preparation{}, err
-	}
-	return writePrepared(dirs, prep)
+	return readRevisions(dirs.review)
 }
 
-// prepareFailure maps a prepare.sh exit code to its error.
-func prepareFailure(out *os.Root, code int) error {
+// readRevisions reads the commits and diff prepare.sh wrote.
+func readRevisions(review *os.Root) (revisions, error) {
+	var meta [3]string
+	for i, name := range []string{"head_sha", "base_sha", "base_ref"} {
+		data, err := review.ReadFile(path.Join(metaDir, name))
+		if err != nil {
+			return revisions{}, fmt.Errorf("read prepare result: %w", err)
+		}
+		meta[i] = strings.TrimSpace(string(data))
+	}
+	diff, err := review.ReadFile(diffFileName)
+	if err != nil {
+		return revisions{}, fmt.Errorf("read prepare result: %w", err)
+	}
+	changed := changedFiles(diff)
+	if changed == nil {
+		changed = []string{}
+	}
+	return revisions{HeadSHA: meta[0], BaseSHA: meta[1], BaseRef: meta[2], ChangedFiles: changed}, nil
+}
+
+// resolveDependencies runs deps.sh in the sandbox, without the agent's
+// credentials, to resolve the head tree's dependencies.
+func resolveDependencies(ctx context.Context, exec Executor, dirs reviewDirs, paths Paths) error {
+	code, err := exec.Run(ctx, Invocation{
+		Dir:    paths.ReviewSandbox,
+		Argv:   []string{"sh", path.Join(paths.ReviewSandbox, depsScriptName), paths.ReviewSandbox},
+		Stdout: path.Join(paths.OutSandbox, depsLogName),
+		Stderr: path.Join(paths.OutSandbox, depsErrName),
+	})
+	if err != nil {
+		return fmt.Errorf("run review dependency resolution: %w", err)
+	}
+	if code != 0 {
+		return prepareFailure(dirs.out, depsErrName, code)
+	}
+	return nil
+}
+
+// prepareFailure maps a prepare.sh or deps.sh exit code to its error,
+// reading the script's stderr from out's stderrName.
+func prepareFailure(out *os.Root, stderrName string, code int) error {
 	switch code {
 	case prepareExitHeadNotFound:
 		return ErrHeadNotFound
@@ -170,43 +249,28 @@ func prepareFailure(out *os.Root, code int) error {
 	case prepareExitNoMergeBase:
 		return ErrNoMergeBase
 	}
-	stderr := readOrNil(out, prepareErrName)
+	stderr := readOrNil(out, stderrName)
 	if len(stderr) > prepareStderrLimit {
 		stderr = stderr[len(stderr)-prepareStderrLimit:]
 	}
 	return &PrepareError{ExitCode: code, Stderr: strings.TrimSpace(string(stderr))}
 }
 
-// assemblePrepare reads what prepare.sh wrote into the review directory.
-func assemblePrepare(review *os.Root, instructions string, references []string) (Prepared, error) {
-	var meta [3]string
-	for i, name := range []string{"head_sha", "base_sha", "base_ref"} {
-		data, err := review.ReadFile(path.Join(metaDir, name))
-		if err != nil {
-			return Prepared{}, fmt.Errorf("read prepare result: %w", err)
-		}
-		meta[i] = strings.TrimSpace(string(data))
-	}
-	diff, err := review.ReadFile(diffFileName)
-	if err != nil {
-		return Prepared{}, fmt.Errorf("read prepare result: %w", err)
-	}
-	changed := changedFiles(diff)
-	if changed == nil {
-		changed = []string{}
-	}
+// assemblePrepare builds prepare.json from rev and what prepare.sh and
+// deps.sh wrote into the review directory.
+func assemblePrepare(review *os.Root, rev revisions, req Request) Prepared {
 	return Prepared{
-		HeadSHA: meta[0], BaseSHA: meta[1], BaseRef: meta[2],
-		ChangedFiles:    changed,
+		HeadSHA: rev.HeadSHA, BaseSHA: rev.BaseSHA, BaseRef: rev.BaseRef,
+		ChangedFiles:    rev.ChangedFiles,
 		Dependencies:    dependencyStatuses(review),
-		Instructions:    instructionsFile(review, instructions),
-		References:      resolveReferences(review, references),
-		ExternalSymbols: externalSymbols(review, changed),
-	}, nil
+		Instructions:    instructionsFile(review, req.Instructions),
+		References:      resolveReferences(review, req.References),
+		ExternalSymbols: externalSymbols(review, rev.ChangedFiles),
+	}
 }
 
 // dependencyStatuses reads deps/<ecosystem>.status for each ecosystem
-// prepare.sh attempted (those whose lockfile or manifest exists), then
+// deps.sh attempted (those whose lockfile or manifest exists), then
 // adds the ecosystems it never resolves whose lockfile is at head.
 func dependencyStatuses(review *os.Root) []DependencyStatus {
 	statuses := []DependencyStatus{}
@@ -227,7 +291,7 @@ func dependencyStatuses(review *os.Root) []DependencyStatus {
 	return statuses
 }
 
-// scriptDependencyStatus maps the status prepare.sh wrote (ok, failed, or
+// scriptDependencyStatus maps the status deps.sh wrote (ok, failed, or
 // skipped when the tool is missing) to eco's DependencyStatus; anything
 // else counts as failed.
 func scriptDependencyStatus(eco, status string) DependencyStatus {

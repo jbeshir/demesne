@@ -55,15 +55,18 @@ func (fakeAgent) ModelTiers() agents.ModelTiers {
 // exit code.
 type stageHandler func(inv Invocation) int
 
-// fakeExecutor runs prepare and stage invocations in-process. Tests use
+// fakeExecutor runs script and stage invocations in-process. Tests use
 // identical sandbox and host paths, so handlers write to inv paths directly.
+// A nil deps handler exits 0.
 type fakeExecutor struct {
 	t       *testing.T
 	prepare stageHandler
+	deps    stageHandler
 	stages  map[string]stageHandler
 
-	mu         sync.Mutex
-	stageCalls []Invocation
+	mu          sync.Mutex
+	stageCalls  []Invocation
+	scriptCalls []string
 }
 
 func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
@@ -73,10 +76,7 @@ func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
 		}
 	}
 	if inv.Argv[0] == "sh" {
-		if inv.AgentCredentials {
-			f.t.Error("prepare must run without the agent's credentials")
-		}
-		return f.prepare(inv), nil
+		return f.runScript(inv), nil
 	}
 	if !inv.AgentCredentials {
 		f.t.Errorf("stage in %s must run with the agent's credentials", inv.Dir)
@@ -90,6 +90,29 @@ func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
 		return 1, nil
 	}
 	return handler(inv), nil
+}
+
+// runScript plays prepare.sh or deps.sh, which must run without the agent's
+// credentials, recording the script's name.
+func (f *fakeExecutor) runScript(inv Invocation) int {
+	name := path.Base(inv.Argv[1])
+	if inv.AgentCredentials {
+		f.t.Errorf("%s must run without the agent's credentials", name)
+	}
+	f.mu.Lock()
+	f.scriptCalls = append(f.scriptCalls, name)
+	f.mu.Unlock()
+	switch name {
+	case prepareScriptName:
+		return f.prepare(inv)
+	case depsScriptName:
+		if f.deps == nil {
+			return 0
+		}
+		return f.deps(inv)
+	}
+	f.t.Errorf("unexpected script %s", name)
+	return 1
 }
 
 // stageCallsIn lists the stage ids invoked, in call order.
