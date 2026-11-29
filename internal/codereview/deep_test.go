@@ -340,7 +340,7 @@ func TestRun_References(t *testing.T) {
 	for _, ref := range req.References {
 		assert.Contains(t, stageContext, ref)
 	}
-	assert.Contains(t, stageContext, "cannot be fetched")
+	assert.Contains(t, stageContext, "cannot be read")
 	assert.Contains(t, res.ReviewMarkdown, "- References: 1 files, 1 missing, 1 URLs")
 }
 

@@ -2,8 +2,12 @@ package codereview
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -355,4 +359,208 @@ func TestStageError_UnwrapsCause(t *testing.T) {
 	var stageErr *StageError
 	require.ErrorAs(t, err, &stageErr)
 	assert.Equal(t, stageDesign, stageErr.StageID)
+}
+
+const (
+	testPlantedSentinel = "PLANTED_REPO_SECRET_7f3a"
+	testRateDocURL      = "https://pkg.go.dev/golang.org/x/time@v0.6.0/rate"
+	testRateDoc         = "docs/docs-1-rate.md"
+)
+
+// docsFixture bumps golang.org/x/time in go.mod, with secret planted in the
+// diff, a head and a base source file and a go.mod comment.
+func docsFixture(secret string) prepareFixture {
+	f := defaultPrepareFixture()
+	goMod := func(version string) string {
+		return "module example.com/sum\n\n// " + secret + "\ngo 1.22\n\nrequire golang.org/x/time " + version + "\n"
+	}
+	f.diff = "diff --git a/sum.go b/sum.go\n--- a/sum.go\n+++ b/sum.go\n@@ -1 +1,2 @@\n package sum\n" +
+		"+const token = \"" + secret + "\"\n" +
+		"diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -5 +5 @@\n" +
+		"-require golang.org/x/time v0.5.0\n+require golang.org/x/time v0.6.0\n"
+	f.headFiles[goModName] = goMod(testV060)
+	f.headFiles[testFile] = "package sum\n\nconst token = \"" + secret + "\"\n"
+	f.baseFiles[goModName] = goMod(testV050)
+	f.baseFiles["secret.go"] = "package sum // " + secret + "\n"
+	return f
+}
+
+// rateDocFetcher writes one rate doc with body for every job.
+func rateDocFetcher(t *testing.T, body string) *fakeDocFetcher {
+	return &fakeDocFetcher{t: t, handle: func(_ DocJob, dir string) error {
+		writeDoc(t, dir, "rate.md", []string{testRateDocURL}, body)
+		return nil
+	}}
+}
+
+func readSummary(t *testing.T, paths Paths) Summary {
+	t.Helper()
+	var summary Summary
+	require.NoError(t, json.Unmarshal(readTestFile(t, paths.OutHost, summaryFileName), &summary))
+	return summary
+}
+
+func TestRun_ResearchPromptsCarryNoRepositoryContent(t *testing.T) {
+	fixture := docsFixture(testPlantedSentinel)
+	exec := newExecutor(t, fixture, map[string]stageHandler{stageGeneralist: answer(t)})
+	fetcher := rateDocFetcher(t, "rate docs\n")
+	req := docsRequest(ModeStandard, fetcher)
+	req.References = []string{testDocURL}
+
+	_, err := Run(t.Context(), exec, testPaths(t, t.TempDir()), req)
+	require.NoError(t, err)
+
+	var prompts []string
+	for _, job := range fetcher.recorded() {
+		prompts = append(prompts, job.Prompt)
+		assert.NotContains(t, job.Prompt, testPlantedSentinel)
+		for _, line := range strings.Split(fixture.diff, "\n") {
+			if len(line) >= 4 {
+				assert.NotContains(t, job.Prompt, line)
+			}
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		researchPrompt(dependencyChange{ecosystem: ecosystemGo, name: testXTime, from: testV050, to: testV060}),
+		researchPrompt(referenceURL(testDocURL)),
+	}, prompts)
+}
+
+func TestRun_DocsFailuresAreNonFatal(t *testing.T) {
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{stageGeneralist: answer(t)})
+	fetcher := &fakeDocFetcher{t: t, handle: func(job DocJob, dir string) error {
+		switch job.Name {
+		case "docs-1":
+			return errors.New("research sandbox exploded")
+		case "docs-3":
+			writeDoc(t, dir, "spec.md", []string{testSpecURL}, "spec\n")
+		}
+		return nil
+	}}
+	req := docsRequest(ModeStandard, fetcher)
+	req.References = []string{testDocURL, testSpecURL}
+	paths := testPaths(t, t.TempDir())
+
+	res, err := Run(t.Context(), exec, paths, req)
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, []string{stageGeneralist}, exec.stageCallsIn())
+
+	jobs := readSummary(t, paths).Docs.Jobs
+	require.Len(t, jobs, 3)
+	assert.Equal(t, DocJobFailed, jobs[0].Status)
+	assert.Equal(t, "research sandbox exploded", jobs[0].Error)
+	assert.Equal(t, DocJobFailed, jobs[1].Status)
+	assert.Equal(t, ErrNoDocs.Error(), jobs[1].Error)
+	assert.Equal(t, DocJobOK, jobs[2].Status)
+	assert.Empty(t, jobs[2].Error)
+	assert.Equal(t, []DocFile{{Path: "docs/docs-3-spec.md", Sources: []string{testSpecURL},
+		Fetched: testFetchDate}}, jobs[2].Files)
+	assert.Equal(t, res.Summary.Docs, readSummary(t, paths).Docs)
+
+	stageContext := string(readTestFile(t, paths.ReviewHost, contextFile))
+	assert.Contains(t, stageContext, `Could not be fetched: "`+testXTimeBump+`"`)
+	assert.Contains(t, stageContext, `Could not be fetched: "`+testDocURL+`"`)
+	assert.NotContains(t, stageContext, "exploded")
+	assert.NotContains(t, stageContext, ErrNoDocs.Error())
+}
+
+func TestRun_PlacesDocsBeforeFinders(t *testing.T) {
+	paths := testPaths(t, t.TempDir())
+	ran := false
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{stageGeneralist: func(inv Invocation) int {
+		ran = true
+		assert.Equal(t, "rate docs\n", strings.SplitN(string(readTestFile(t, paths.ReviewHost, testRateDoc)),
+			"---\n", 3)[2])
+		stageContext := string(readTestFile(t, paths.ReviewHost, contextFile))
+		assert.Contains(t, stageContext, "`"+testRateDoc+"`")
+		assert.Contains(t, stageContext, testRateDocURL)
+		return answer(t)(inv)
+	}})
+
+	_, err := Run(t.Context(), exec, paths, docsRequest(ModeStandard, rateDocFetcher(t, "rate docs\n")))
+	require.NoError(t, err)
+	assert.True(t, ran)
+}
+
+func TestRun_OverlapsDocsWithDependencyResolution(t *testing.T) {
+	entered := make(chan struct{})
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{stageGeneralist: answer(t)})
+	exec.deps = func(Invocation) int {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Error("deps.sh finished without the docs fetch running alongside it")
+		}
+		return 0
+	}
+	fetcher := &fakeDocFetcher{t: t, handle: func(_ DocJob, dir string) error {
+		close(entered)
+		writeDoc(t, dir, "rate.md", []string{testRateDocURL}, "rate docs\n")
+		return nil
+	}}
+
+	res, err := Run(t.Context(), exec, testPaths(t, t.TempDir()), docsRequest(ModeStandard, fetcher))
+	require.NoError(t, err)
+	assert.Equal(t, DocJobOK, res.Summary.Docs.Jobs[0].Status)
+}
+
+func TestRun_ReusesCachedDocsAndStageCheckpoints(t *testing.T) {
+	cache := t.TempDir()
+	stages := map[string]stageHandler{stageGeneralist: answer(t)}
+	_, err := Run(t.Context(), newExecutor(t, docsFixture("x"), stages), testPaths(t, cache),
+		docsRequest(ModeStandard, rateDocFetcher(t, "rate docs\n")))
+	require.NoError(t, err)
+
+	refused := &fakeDocFetcher{t: t, handle: func(job DocJob, _ string) error {
+		t.Errorf("%s fetched again despite its checkpoint", job.Name)
+		return errors.New("unexpected fetch")
+	}}
+	second := newExecutor(t, docsFixture("x"), stages)
+	paths := testPaths(t, cache)
+	res, err := Run(t.Context(), second, paths, docsRequest(ModeStandard, refused))
+	require.NoError(t, err)
+
+	assert.Equal(t, DocJobCached, res.Summary.Docs.Jobs[0].Status)
+	assert.Equal(t, []string{stageGeneralist}, res.Summary.CachedStages)
+	assert.Zero(t, second.stageCallCount())
+	assert.NotEmpty(t, readTestFile(t, paths.ReviewHost, testRateDoc))
+}
+
+func TestRun_RefetchedDocsInvalidateStageCheckpoints(t *testing.T) {
+	cache := t.TempDir()
+	stages := map[string]stageHandler{stageGeneralist: answer(t)}
+	_, err := Run(t.Context(), newExecutor(t, docsFixture("x"), stages), testPaths(t, cache),
+		docsRequest(ModeStandard, rateDocFetcher(t, "rate docs\n")))
+	require.NoError(t, err)
+	saved, err := filepath.Glob(filepath.Join(cache, "*", "docs-1.json"))
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	require.NoError(t, os.Remove(saved[0]))
+
+	second := newExecutor(t, docsFixture("x"), stages)
+	res, err := Run(t.Context(), second, testPaths(t, cache),
+		docsRequest(ModeStandard, rateDocFetcher(t, "rate docs, revised\n")))
+	require.NoError(t, err)
+
+	assert.Equal(t, DocJobOK, res.Summary.Docs.Jobs[0].Status)
+	assert.Empty(t, res.Summary.CachedStages)
+	assert.Equal(t, 1, second.stageCallCount())
+}
+
+func TestRun_NoDocsFetcherNeededWhenDocsAreOff(t *testing.T) {
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{stageGeneralist: answer(t)})
+	paths := testPaths(t, t.TempDir())
+	req := quickRequest()
+	req.Mode = ModeStandard
+
+	res, err := Run(t.Context(), exec, paths, req)
+	require.NoError(t, err)
+
+	assert.Empty(t, res.Summary.Docs.Jobs)
+	assert.Equal(t, []SkippedDoc{{Subject: testXTimeBump, Reason: DocSkipFetchDocsOff}}, res.Summary.Docs.Skipped)
+	assert.Contains(t, string(readTestFile(t, paths.ReviewHost, contextFile)),
+		"No external documentation was fetched for this review.")
+	_, err = os.Stat(filepath.Join(paths.ReviewHost, reviewDocsDir))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

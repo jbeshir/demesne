@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -28,6 +29,14 @@ const (
 	testFile                          = "sum.go"
 	testInstructions                  = "CLAUDE.md"
 	testHeadGoMod                     = "head/go.mod"
+	testV050                          = "v0.5.0"
+	testV060                          = "v0.6.0"
+	testV100                          = "v1.0.0"
+	testNPM100                        = "1.0.0"
+	testReact182                      = "18.2.0"
+	testSpecURL                       = "https://b.example/spec"
+	testURL1                          = "https://a.example/1"
+	testReact                         = "react"
 )
 
 // fakeAgent passes the stage prompt through argv and treats the whole
@@ -251,4 +260,52 @@ func mustFindingsJSON(t *testing.T, findings ...candidateFinding) json.RawMessag
 	data, err := json.Marshal(findingsOutput{Findings: append([]candidateFinding{}, findings...)})
 	require.NoError(t, err)
 	return data
+}
+
+// fakeDocFetcher plays research jobs: Fetch records the job, gives handle a
+// fresh directory to write the job's documents into, and returns it (or
+// handle's error).
+type fakeDocFetcher struct {
+	t      *testing.T
+	handle func(job DocJob, dir string) error
+
+	mu   sync.Mutex
+	jobs []DocJob
+}
+
+func (f *fakeDocFetcher) Fetch(_ context.Context, job DocJob) (string, error) {
+	f.mu.Lock()
+	f.jobs = append(f.jobs, job)
+	f.mu.Unlock()
+	dir := f.t.TempDir()
+	if err := f.handle(job, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (f *fakeDocFetcher) recorded() []DocJob {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]DocJob{}, f.jobs...)
+}
+
+// testFetchDate is the fetch date fake research jobs write.
+const testFetchDate = "2026-11-29"
+
+// writeDoc writes a research document with a valid header naming sources.
+func writeDoc(t *testing.T, dir, name string, sources []string, body string) {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("---\n")
+	for _, s := range sources {
+		b.WriteString("source: " + s + "\n")
+	}
+	b.WriteString("fetched: " + testFetchDate + "\n---\n" + body)
+	writeTestFile(t, filepath.Join(dir, name), b.String())
+}
+
+// docsRequest is a docs-fetching request in mode using f.
+func docsRequest(mode Mode, f DocFetcher) Request {
+	return Request{Mode: mode, Agent: fakeAgent{}, FetchDocs: true, Docs: f}
 }

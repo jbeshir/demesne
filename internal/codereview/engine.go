@@ -40,6 +40,24 @@ type StageAgent interface {
 	ModelTiers() agents.ModelTiers
 }
 
+// DocFetcher runs the research jobs that fetch external documentation for a
+// review. Fetch runs job to completion and returns the host directory that
+// holds what the job wrote under /out/<ResearchOutDocs>. Safe for concurrent
+// use.
+type DocFetcher interface {
+	Fetch(ctx context.Context, job DocJob) (string, error)
+}
+
+// DocJob is one research job. Prompt is built by researchPrompt from a URL
+// or a dependency's ecosystem, name and versions only.
+type DocJob struct {
+	// Name is docs-1, docs-2, ...: unique per review, a valid child name.
+	Name string
+	// Model is the review provider's cheap tier.
+	Model  agents.ModelName
+	Prompt string
+}
+
 // Paths maps the review's sandbox paths to where the host reads them. The
 // review and out directories are bind mounts, so a file written in the
 // sandbox at ReviewSandbox/x is visible on the host at ReviewHost/x.
@@ -82,6 +100,11 @@ type Request struct {
 	// tier.
 	Model agents.ModelName
 	Agent StageAgent
+	// FetchDocs fetches external docs for reference URLs and changed
+	// dependencies (standard and deep modes; see planDocs).
+	FetchDocs bool
+	// Docs runs the docs research jobs.
+	Docs DocFetcher
 }
 
 // Result is a finished review: exactly what findings.json, review.json and
@@ -124,17 +147,17 @@ func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, 
 	}
 	defer dirs.close()
 
-	prep, store, err := prepareReview(ctx, exec, dirs, paths, req)
-	if err != nil {
-		return Result{}, err
-	}
-	defer store.close()
-
 	progress, err := openProgressLog(dirs.out)
 	if err != nil {
 		return Result{}, err
 	}
 	defer progress.close()
+
+	prep, store, err := prepareReview(ctx, exec, dirs, paths, req, progress)
+	if err != nil {
+		return Result{}, err
+	}
+	defer store.close()
 
 	runner := stageRunner{
 		exec: exec, agent: req.Agent, paths: paths, review: dirs.review, out: dirs.out, store: store,

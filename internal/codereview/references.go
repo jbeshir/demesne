@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,8 +23,9 @@ type References struct {
 	// MissingFiles are referenced paths absent at head; the review
 	// continues without them.
 	MissingFiles []string `json:"missing_files"`
-	// URLs cannot be fetched (stages have no web access); finders treat
-	// them as identifiers of documents the change must agree with.
+	// URLs are the referenced http(s) URLs, deduplicated. Stages have no
+	// web access; a URL is fetched into docs/ only when docs fetching runs
+	// (see DocsReport).
 	URLs []string `json:"urls"`
 }
 
@@ -52,11 +54,11 @@ func isReferenceURL(ref string) bool {
 // resolveReferences sorts validated references into URLs and head files
 // that exist or are missing.
 func resolveReferences(review *os.Root, refs []string) References {
-	out := References{Files: []string{}, MissingFiles: []string{}, URLs: []string{}}
+	out := References{Files: []string{}, MissingFiles: []string{}, URLs: referenceURLs(refs)}
 	for _, ref := range refs {
 		switch {
 		case isReferenceURL(ref):
-			out.URLs = append(out.URLs, ref)
+			continue
 		case existsAtHead(review, ref):
 			out.Files = append(out.Files, ref)
 		default:
@@ -64,6 +66,17 @@ func resolveReferences(review *os.Root, refs []string) References {
 		}
 	}
 	return out
+}
+
+// referenceURLs are refs' http(s) URLs, deduplicated, in order.
+func referenceURLs(refs []string) []string {
+	urls := []string{}
+	for _, ref := range refs {
+		if isReferenceURL(ref) && !slices.Contains(urls, ref) {
+			urls = append(urls, ref)
+		}
+	}
+	return urls
 }
 
 // existsAtHead reports whether the repo-relative path p exists in head/,

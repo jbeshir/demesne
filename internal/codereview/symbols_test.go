@@ -102,7 +102,7 @@ const alias = require('@/components/x');
 	assert.Equal(t, []NodePackage{
 		{Package: "@scope/ui", SourceDir: "head/node_modules/@scope/ui"},
 		{Package: "lodash", Version: "4.17.21", SourceDir: "head/node_modules/lodash", Installed: true},
-		{Package: "react", Version: "18.2.0", SourceDir: "head/node_modules/react", Installed: true},
+		{Package: testReact, Version: testReact182, SourceDir: "head/node_modules/react", Installed: true},
 		{Package: "vitest", SourceDir: "head/node_modules/vitest"},
 	}, got.Node)
 }
@@ -121,12 +121,12 @@ func TestExternalSymbols_ManifestChanges(t *testing.T) {
 
 	got := externalSymbols(review, []string{goModName, packageJSON, "web/package.json", packageLock, "web/yarn.lock"})
 	assert.Equal(t, []ManifestChange{
-		{File: goModName, Name: "a.com/x", Before: "v1.0.0", After: "v1.1.0"},
-		{File: goModName, Name: "b.com/y", Before: "v1.0.0"},
+		{File: goModName, Name: "a.com/x", Before: testV100, After: "v1.1.0"},
+		{File: goModName, Name: "b.com/y", Before: testV100},
 		{File: goModName, Name: "c.com/z", After: "v0.1.0"},
-		{File: "package.json", Name: "left-pad", Before: "1.0.0"},
+		{File: "package.json", Name: "left-pad", Before: testNPM100},
 		{File: "web/package.json", Name: "vite", After: "^5.0.0"},
-		{File: packageLock, Name: "react", Before: "18.2.0", After: "18.3.1"},
+		{File: packageLock, Name: testReact, Before: testReact182, After: "18.3.1"},
 	}, got.ManifestChanges)
 	assert.Equal(t, []string{packageLock, "web/yarn.lock"}, got.ChangedLockfiles)
 }

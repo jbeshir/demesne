@@ -18,6 +18,7 @@ type Summary struct {
 	// Instructions is present when the request named an instructions file.
 	Instructions *InstructionsFile `json:"instructions,omitempty"`
 	References   References        `json:"references"`
+	Docs         DocsReport        `json:"docs"`
 }
 
 // StageRun is one planned stage.
@@ -46,6 +47,7 @@ func newSummary(req Request, prep Prepared, outcomes []stageOutcome, dropped []D
 		Dependencies: prep.Dependencies,
 		Instructions: prep.Instructions,
 		References:   prep.References,
+		Docs:         prep.Docs,
 	}
 	for _, o := range outcomes {
 		s.Stages = append(s.Stages, StageRun{ID: o.Spec.ID, Model: o.Spec.Model})

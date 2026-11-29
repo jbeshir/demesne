@@ -56,6 +56,7 @@ type Prepared struct {
 	Instructions    *InstructionsFile `json:"instructions,omitempty"`
 	References      References        `json:"references"`
 	ExternalSymbols ExternalSymbols   `json:"external_symbols"`
+	Docs            DocsReport        `json:"docs"`
 }
 
 // DependencyState is how one ecosystem's dependency resolution ended.
@@ -137,10 +138,11 @@ type revisions struct {
 }
 
 // prepareReview prepares the review directory: it checks out the trees,
-// opens the review's checkpoint store, resolves dependencies, then writes
-// prepare.json and meta/context.md. The caller closes the returned store.
+// opens the review's checkpoint store, then fetches docs while it resolves
+// dependencies, and writes the docs, prepare.json and meta/context.md. The
+// caller closes the returned store.
 func prepareReview(
-	ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request,
+	ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request, progress *progressLog,
 ) (preparation, checkpointStore, error) {
 	rev, err := checkoutTrees(ctx, exec, dirs, paths, req)
 	if err != nil {
@@ -157,16 +159,34 @@ func prepareReview(
 	if err != nil {
 		return preparation{}, checkpointStore{}, err
 	}
-	if err := resolveDependencies(ctx, exec, dirs, paths); err != nil {
-		store.close()
-		return preparation{}, checkpointStore{}, err
-	}
-	prep, err := writePrepared(dirs, assemblePrepare(dirs.review, rev, req))
+	prep, err := resolveAndFetchDocs(ctx, exec, dirs, paths, req, rev, store, progress)
 	if err != nil {
 		store.close()
 		return preparation{}, checkpointStore{}, err
 	}
 	return prep, store, nil
+}
+
+// resolveAndFetchDocs runs the review's docs research jobs alongside
+// deps.sh, then places the docs and writes prepare.json and the stage
+// context. Docs failures are recorded; only a dependency-resolution or
+// local write failure is returned.
+func resolveAndFetchDocs(
+	ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request, rev revisions,
+	store checkpointStore, progress *progressLog,
+) (preparation, error) {
+	plan := planDocs(req, manifestChanges(dirs.review, rev.ChangedFiles))
+	wait := startDocFetch(ctx, req.Docs, store, progress, plan)
+	depErr := resolveDependencies(ctx, exec, dirs, paths)
+	outcomes := wait()
+	if depErr != nil {
+		return preparation{}, depErr
+	}
+	docs, files, err := placeDocs(dirs.review, outcomes, plan.skipped)
+	if err != nil {
+		return preparation{}, err
+	}
+	return writePrepared(dirs, assemblePrepare(dirs.review, rev, req, docs), files)
 }
 
 // checkoutTrees writes the review assets and runs prepare.sh in the sandbox,
@@ -256,9 +276,9 @@ func prepareFailure(out *os.Root, stderrName string, code int) error {
 	return &PrepareError{ExitCode: code, Stderr: strings.TrimSpace(string(stderr))}
 }
 
-// assemblePrepare builds prepare.json from rev and what prepare.sh and
-// deps.sh wrote into the review directory.
-func assemblePrepare(review *os.Root, rev revisions, req Request) Prepared {
+// assemblePrepare builds prepare.json from rev, docs and what prepare.sh
+// and deps.sh wrote into the review directory.
+func assemblePrepare(review *os.Root, rev revisions, req Request, docs DocsReport) Prepared {
 	return Prepared{
 		HeadSHA: rev.HeadSHA, BaseSHA: rev.BaseSHA, BaseRef: rev.BaseRef,
 		ChangedFiles:    rev.ChangedFiles,
@@ -266,6 +286,7 @@ func assemblePrepare(review *os.Root, rev revisions, req Request) Prepared {
 		Instructions:    instructionsFile(review, req.Instructions),
 		References:      resolveReferences(review, req.References),
 		ExternalSymbols: externalSymbols(review, rev.ChangedFiles),
+		Docs:            docs,
 	}
 }
 
@@ -316,8 +337,9 @@ func instructionsFile(review *os.Root, p string) *InstructionsFile {
 }
 
 // writePrepared writes prepare.json (review and out dirs) and the stage
-// context, returning the preparation with the context's digest.
-func writePrepared(dirs reviewDirs, prep Prepared) (preparation, error) {
+// context, returning the preparation with the digest of the context and
+// the placed docs.
+func writePrepared(dirs reviewDirs, prep Prepared, docs []fetchedDoc) (preparation, error) {
 	for _, root := range []*os.Root{dirs.review, dirs.out} {
 		if err := writeJSON(root, prepareFileName, prep); err != nil {
 			return preparation{}, err
@@ -327,8 +349,22 @@ func writePrepared(dirs reviewDirs, prep Prepared) (preparation, error) {
 	if err := dirs.review.WriteFile(contextFile, []byte(stageContext), filePerm); err != nil {
 		return preparation{}, fmt.Errorf("write %s: %w", contextFile, err)
 	}
-	sum := sha256.Sum256([]byte(stageContext))
-	return preparation{Prepared: prep, contextDigest: hex.EncodeToString(sum[:])}, nil
+	return preparation{Prepared: prep, contextDigest: stageContextDigest(stageContext, docs)}, nil
+}
+
+// stageContextDigest identifies everything a stage reads besides the
+// repository: the stage context and each placed doc, so a re-fetched doc
+// with different content invalidates stage checkpoints.
+func stageContextDigest(stageContext string, docs []fetchedDoc) string {
+	h := sha256.New()
+	h.Write([]byte(stageContext))
+	for _, d := range docs {
+		h.Write([]byte(d.File.Path))
+		h.Write([]byte{0})
+		h.Write(d.Content)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // outcome is the status for people and stages: the state, and the reason
