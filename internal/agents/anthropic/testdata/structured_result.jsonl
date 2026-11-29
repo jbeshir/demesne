@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"0b6c0b7e-2f0e-4a51-9a39-1d4b8f1c2a10","tools":["Read","Grep","Glob"]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Reviewing the diff."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Found one issue.","structured_output":{"findings":[{"title":"off-by-one","line_start":3}]},"total_cost_usd":0.02}

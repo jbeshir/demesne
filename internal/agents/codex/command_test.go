@@ -9,7 +9,7 @@ import (
 
 func TestCommand(t *testing.T) {
 	got := codexAgent{}.Command("do it", ModelGPT56Sol)
-	assert.Equal(t, []string{"node", wrapperScriptPath, "gpt-5.6-sol", "do it"}, got)
+	assert.Equal(t, []string{nodeBinary, wrapperScriptPath, "gpt-5.6-sol", "do it"}, got)
 	assert.Equal(t, agents.AgentConfigDir+"/codex-retry.mjs", wrapperScriptPath)
 }
 

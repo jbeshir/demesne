@@ -18,6 +18,9 @@ const wrapperScriptBasename = "codex-retry.mjs"
 // the read-only config-dir mount.
 const wrapperScriptPath = agents.AgentConfigDir + "/" + wrapperScriptBasename
 
+// nodeBinary runs the wrapper script inside the sandbox.
+const nodeBinary = "node"
+
 // writeWrapperScript writes the embedded exec wrapper into configDir.
 // The provider's Command invokes it via `node <wrapperScriptPath>`, so no
 // exec bit is needed; 0o600 matches writeCodexConfig and the read-only

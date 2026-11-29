@@ -20,13 +20,27 @@ const (
 // read to recover the final answer.
 type streamEvent struct {
 	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	IsError bool   `json:"is_error"`
 	Result  string `json:"result"`
-	Message struct {
+	// StructuredOutput is the --json-schema answer on the result event.
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	Message          struct {
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 	} `json:"message"`
+}
+
+// forEachLine calls fn with each line of an NDJSON transcript, allowing
+// lines of up to 16 MiB.
+func forEachLine(transcript []byte, fn func(line []byte)) {
+	sc := bufio.NewScanner(bytes.NewReader(transcript))
+	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+	for sc.Scan() {
+		fn(sc.Bytes())
+	}
 }
 
 // ResultText recovers the final answer from a Claude Code stream-json
@@ -39,12 +53,10 @@ func (claudeCodeAgent) ResultText(transcript []byte) string {
 	var result string
 	var assistant strings.Builder
 
-	sc := bufio.NewScanner(bytes.NewReader(transcript))
-	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-	for sc.Scan() {
+	forEachLine(transcript, func(line []byte) {
 		var evt streamEvent
-		if err := json.Unmarshal(sc.Bytes(), &evt); err != nil {
-			continue
+		if err := json.Unmarshal(line, &evt); err != nil {
+			return
 		}
 		switch evt.Type {
 		case evtTypeResult:
@@ -58,7 +70,7 @@ func (claudeCodeAgent) ResultText(transcript []byte) string {
 				}
 			}
 		}
-	}
+	})
 
 	if result != "" {
 		return result

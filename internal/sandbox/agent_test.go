@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -254,18 +255,23 @@ func TestDisabledProvidersExcluded(t *testing.T) {
 // be tested in isolation from any concrete provider.
 type vendorStubAgent struct{ vendor agents.ProxyVendor }
 
-func (vendorStubAgent) Name() string                                       { return "stub" }
-func (vendorStubAgent) EnsureImage(context.Context) (string, error)        { return "", nil }
-func (vendorStubAgent) GenerateContext(agents.ContextParams) string        { return "" }
-func (vendorStubAgent) WriteAgentConfig(string, agents.AgentConfig) error  { return nil }
-func (vendorStubAgent) ContextFileName() string                            { return "" }
-func (vendorStubAgent) ResultText([]byte) string                           { return "" }
-func (vendorStubAgent) ResolveModel(string) (agents.ModelName, error)      { return "", nil }
-func (vendorStubAgent) Models() []agents.ModelName                         { return nil }
-func (vendorStubAgent) Command(string, agents.ModelName) []string          { return nil }
-func (vendorStubAgent) EnvVars(string, agents.ModelName) map[string]string { return nil }
-func (s vendorStubAgent) ProxyVendor() agents.ProxyVendor                  { return s.vendor }
-func (vendorStubAgent) PostRunCapture() string                             { return ":" }
+func (vendorStubAgent) Name() string                                        { return "stub" }
+func (vendorStubAgent) EnsureImage(context.Context) (string, error)         { return "", nil }
+func (vendorStubAgent) GenerateContext(agents.ContextParams) string         { return "" }
+func (vendorStubAgent) WriteAgentConfig(string, agents.AgentConfig) error   { return nil }
+func (vendorStubAgent) ContextFileName() string                             { return "" }
+func (vendorStubAgent) ResultText([]byte) string                            { return "" }
+func (vendorStubAgent) ResolveModel(string) (agents.ModelName, error)       { return "", nil }
+func (vendorStubAgent) Models() []agents.ModelName                          { return nil }
+func (vendorStubAgent) Command(string, agents.ModelName) []string           { return nil }
+func (vendorStubAgent) EnvVars(string, agents.ModelName) map[string]string  { return nil }
+func (s vendorStubAgent) ProxyVendor() agents.ProxyVendor                   { return s.vendor }
+func (vendorStubAgent) PostRunCapture() string                              { return ":" }
+func (vendorStubAgent) StructuredCommand(agents.StructuredRequest) []string { return nil }
+func (vendorStubAgent) StructuredOutput([]byte) (json.RawMessage, error) {
+	return nil, agents.ErrNoStructuredOutput
+}
+func (vendorStubAgent) ModelTiers() agents.ModelTiers { return agents.ModelTiers{} }
 
 // TestBuildProxyConfig verifies the runner routes each agent vendor to its
 // matching sidecar credential proxy with the correct upstream credential,

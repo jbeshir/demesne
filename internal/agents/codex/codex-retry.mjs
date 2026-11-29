@@ -5,12 +5,19 @@
 // time it falls back to exponential backoff. stdout must stay the verbatim JSONL
 // stream so the caller's transcript is uninterrupted across retries.
 //
-// Usage: node codex-retry.mjs <model> <prompt>
+// Usage: node codex-retry.mjs <model> <prompt> [--sandbox MODE] [--output-schema FILE] [--config KEY=VALUE]...
+//
+// --sandbox (default danger-full-access) is codex's -s; --output-schema is
+// passed to the first exec; each --config is a codex -c override sent on every
+// attempt. A resume carries an explicitly requested sandbox as
+// -c sandbox_mode=..., since exec resume otherwise falls back to config.toml's
+// danger-full-access.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { parseArgs } from 'node:util';
 
 // Retry budget: survive a usage-limit / billing window for up to six hours,
 // with the first backoff retry after five minutes (used when the failure
@@ -26,7 +33,73 @@ const MAX_BACKOFF_SECS = 3600;
 const CATALOG_URL = 'http://127.0.0.1:8086/backend-api/codex/models';
 const USAGE_LIMIT_PHRASE = "You've hit your usage limit";
 
-const [model, prompt] = process.argv.slice(2);
+const DEFAULT_SANDBOX = 'danger-full-access';
+
+const [model, prompt, ...optionArgs] = process.argv.slice(2);
+
+// parseOptions parses the options after <model> <prompt>. Only that tail is
+// parsed, so a prompt that starts with "-" is never mistaken for an option. It
+// returns null (after logging) on an unknown or malformed option.
+function parseOptions() {
+  try {
+    const { values } = parseArgs({
+      args: optionArgs,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        sandbox: { type: 'string' },
+        'output-schema': { type: 'string' },
+        config: { type: 'string', multiple: true },
+      },
+    });
+    return { sandbox: values.sandbox, outputSchema: values['output-schema'], config: values.config ?? [] };
+  } catch (err) {
+    log(err.message);
+    return null;
+  }
+}
+
+// configFlags turns KEY=VALUE overrides into codex -c arguments.
+function configFlags(pairs) {
+  return pairs.flatMap((pair) => ['-c', pair]);
+}
+
+// firstExecArgs is the initial `codex exec` invocation.
+function firstExecArgs(options) {
+  return [
+    'exec',
+    '--json',
+    '-s',
+    options.sandbox ?? DEFAULT_SANDBOX,
+    ...(options.outputSchema === undefined ? [] : ['--output-schema', options.outputSchema]),
+    '--skip-git-repo-check',
+    '-C',
+    process.cwd(),
+    '-m',
+    model,
+    ...configFlags(options.config),
+    '--',
+    prompt,
+  ];
+}
+
+// resumeExecArgs continues threadId after a usage-limit wait. An explicit
+// sandbox travels as a config override because the resumed run would
+// otherwise take config.toml's sandbox_mode.
+function resumeExecArgs(options, threadId) {
+  const sandbox = options.sandbox === undefined ? [] : [`sandbox_mode=${JSON.stringify(options.sandbox)}`];
+  return [
+    'exec',
+    'resume',
+    threadId,
+    '--json',
+    '-m',
+    model,
+    '--skip-git-repo-check',
+    ...configFlags([...sandbox, ...options.config]),
+    'continue',
+  ];
+}
 
 // envInt reads an integer from the environment; unset, empty or non-integer
 // values fall back to fallback.
@@ -65,11 +138,6 @@ function handleStdoutError() {
   signalled = true;
   currentChild?.kill('SIGTERM');
   currentChild?.stdout.resume();
-}
-
-function installHandlers() {
-  process.stdout.on('error', handleStdoutError);
-  installHandlers();
 }
 
 // lineSplitter returns a push/flush pair that feeds each line of the UTF-8
@@ -292,6 +360,13 @@ function resetWait(message) {
 }
 
 async function main() {
+  const options = parseOptions();
+  if (options === null) {
+    process.exitCode = 2;
+    return;
+  }
+  process.stdout.on('error', handleStdoutError);
+
   const codexHome = path.join(process.cwd(), '.codex');
   const catalogPath = path.join(codexHome, 'model-catalog.json');
   process.env.CODEX_HOME = codexHome;
@@ -324,10 +399,7 @@ async function main() {
       }
     };
 
-    const args =
-      attempt === 1
-        ? ['exec', '--json', '-s', 'danger-full-access', '--skip-git-repo-check', '-C', process.cwd(), '-m', model, '--', prompt]
-        : ['exec', 'resume', threadId, '--json', '-m', model, '--skip-git-repo-check', 'continue'];
+    const args = attempt === 1 ? firstExecArgs(options) : resumeExecArgs(options, threadId);
     rc = await runChild(['codex', ...args], 'ignore', onEvent);
 
     if (signalled || quotaMessage === null) {
