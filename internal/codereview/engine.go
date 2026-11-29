@@ -1,0 +1,232 @@
+package codereview
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/jbeshir/demesne/internal/agents"
+)
+
+// Invocation is one command run inside the review sandbox.
+type Invocation struct {
+	// Dir is the in-sandbox working directory; the executor creates it.
+	Dir  string
+	Argv []string
+	// Stdout and Stderr are in-sandbox files receiving the command's
+	// streams; the executor creates their parent directories.
+	Stdout string
+	Stderr string
+}
+
+// Executor runs commands inside the review sandbox. Implementations must be
+// safe for concurrent use: stages run in parallel. Run returns the command's
+// exit code; err is reserved for failures to run it at all.
+type Executor interface {
+	Run(ctx context.Context, inv Invocation) (exitCode int, err error)
+}
+
+// StageAgent is the provider that runs every stage of a review.
+// agents.Agent satisfies it.
+type StageAgent interface {
+	Name() string
+	StructuredCommand(req agents.StructuredRequest) []string
+	StructuredOutput(transcript []byte) (json.RawMessage, error)
+	ModelTiers() agents.ModelTiers
+}
+
+// Paths maps the review's sandbox paths to where the host reads them. The
+// review and out directories are bind mounts, so a file written in the
+// sandbox at ReviewSandbox/x is visible on the host at ReviewHost/x.
+type Paths struct {
+	ReviewSandbox string
+	ReviewHost    string
+	OutSandbox    string
+	OutHost       string
+	// CacheHost is the host directory holding stage checkpoints across runs.
+	CacheHost string
+	// RepoSandbox is the repository's in-sandbox path.
+	RepoSandbox string
+	// RepoIdentity names the repository stably across runs (its resolved
+	// host path); it is part of the checkpoint key.
+	RepoIdentity string
+}
+
+// Request is one review.
+type Request struct {
+	Mode Mode
+	// Base is the base revision; empty selects the merge-base of head with
+	// the default branch.
+	Base string
+	// Head is the head revision; empty selects HEAD.
+	Head string
+	// Instructions is a repo-relative path to review rules (e.g. CLAUDE.md);
+	// empty when the caller gave none.
+	Instructions string
+	// Design runs the advisory design finder (standard mode only).
+	Design bool
+	// Model overrides the generalist finder's model; empty selects the mode's
+	// tier.
+	Model agents.ModelName
+	Agent StageAgent
+}
+
+// Result is a finished review: exactly what findings.json, review.json and
+// REVIEW.md hold.
+type Result struct {
+	Findings       []Finding
+	Summary        Summary
+	ReviewMarkdown string
+	// ExitCode is 0 when at least one finder stage succeeded, else 1.
+	ExitCode int
+}
+
+// Output file names in the job's out directory.
+const (
+	findingsFileName = "findings.json"
+	summaryFileName  = "review.json"
+	reviewFileName   = "REVIEW.md"
+	prepareFileName  = "prepare.json"
+	// ProgressLogName is the out-directory file the engine appends one line
+	// to per stage event, for live progress.
+	ProgressLogName = "progress.log"
+)
+
+// dirPerm and filePerm are the permissions for everything the engine writes.
+const (
+	dirPerm  = 0o750
+	filePerm = 0o600
+)
+
+// Run reviews req's change: prepare, plan stages, run them, then build and
+// write the outputs. Prepare failures (missing commits, no default branch)
+// are returned as errors; stage failures are recorded in the result.
+func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, error) {
+	if err := req.Validate(); err != nil {
+		return Result{}, err
+	}
+	dirs, err := openReviewDirs(paths)
+	if err != nil {
+		return Result{}, err
+	}
+	defer dirs.close()
+
+	prep, err := prepare(ctx, exec, dirs, paths, req)
+	if err != nil {
+		return Result{}, err
+	}
+	store, err := openCheckpointStore(paths.CacheHost, cacheKey(cacheKeyInput{
+		RepoIdentity:  paths.RepoIdentity,
+		BaseSHA:       prep.BaseSHA,
+		HeadSHA:       prep.HeadSHA,
+		Mode:          req.Mode,
+		Provider:      req.Agent.Name(),
+		PromptsDigest: promptsDigest,
+	}))
+	if err != nil {
+		return Result{}, err
+	}
+	defer store.close()
+
+	progress, err := openProgressLog(dirs.out)
+	if err != nil {
+		return Result{}, err
+	}
+	defer progress.close()
+
+	runner := stageRunner{
+		exec: exec, agent: req.Agent, paths: paths, out: dirs.out, store: store,
+		progress: progress, contextDigest: prep.contextDigest, slots: make(chan struct{}, maxParallelStages),
+	}
+	specs := planStages(req.Mode, req.Agent.ModelTiers(), req.Model, req.Design)
+	outcomes := runner.runAll(ctx, specs)
+
+	report := buildReport(outcomes, progress)
+	res := Result{
+		Findings: report.findings,
+		Summary:  newSummary(req, prep.Prepared, outcomes, report.dropped),
+		ExitCode: exitCode(outcomes),
+	}
+	res.ReviewMarkdown = renderMarkdown(res.Findings, res.Summary)
+	if err := writeOutputs(dirs.out, res); err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+// reviewDirs are the host-side roots the engine reads and writes through;
+// os.Root keeps every path (including model-supplied ones) inside them.
+type reviewDirs struct {
+	review *os.Root
+	out    *os.Root
+}
+
+func openReviewDirs(paths Paths) (reviewDirs, error) {
+	review, err := openRootDir(paths.ReviewHost)
+	if err != nil {
+		return reviewDirs{}, err
+	}
+	out, err := openRootDir(paths.OutHost)
+	if err != nil {
+		_ = review.Close()
+		return reviewDirs{}, err
+	}
+	return reviewDirs{review: review, out: out}, nil
+}
+
+func (d reviewDirs) close() {
+	_ = d.review.Close()
+	_ = d.out.Close()
+}
+
+// openRootDir creates dir if needed and opens it as an os.Root.
+func openRootDir(dir string) (*os.Root, error) {
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
+		return nil, fmt.Errorf("create %s: %w", dir, err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+	return root, nil
+}
+
+// exitCode is 0 when at least one finder stage produced output.
+func exitCode(outcomes []stageOutcome) int {
+	for _, o := range outcomes {
+		if o.Err == nil {
+			return 0
+		}
+	}
+	return 1
+}
+
+func writeOutputs(out *os.Root, res Result) error {
+	findings := res.Findings
+	if findings == nil {
+		findings = []Finding{}
+	}
+	if err := writeJSON(out, findingsFileName, findings); err != nil {
+		return err
+	}
+	if err := writeJSON(out, summaryFileName, res.Summary); err != nil {
+		return err
+	}
+	if err := out.WriteFile(reviewFileName, []byte(res.ReviewMarkdown), filePerm); err != nil {
+		return fmt.Errorf("write %s: %w", reviewFileName, err)
+	}
+	return nil
+}
+
+// writeJSON writes v as indented JSON to name under root.
+func writeJSON(root *os.Root, name string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", name, err)
+	}
+	if err := root.WriteFile(name, append(data, '\n'), filePerm); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	return nil
+}

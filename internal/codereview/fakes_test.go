@@ -1,0 +1,207 @@
+package codereview
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/jbeshir/demesne/internal/agents"
+)
+
+const (
+	testCheap        agents.ModelName = "cheap-model"
+	testStrong       agents.ModelName = "strong-model"
+	testHeadSHA                       = "1111111111111111111111111111111111111111"
+	testBaseSHA                       = "2222222222222222222222222222222222222222"
+	testBaseRef                       = "refs/heads/main"
+	testProvider                      = "fake-provider"
+	testRepoSandbox                   = "/in/repo"
+	testCandidateID                   = "generalist#1"
+	testFile                          = "sum.go"
+	testInstructions                  = "CLAUDE.md"
+	testHeadGoMod                     = "head/go.mod"
+)
+
+// fakeAgent passes the stage prompt through argv and treats the whole
+// transcript as the structured answer.
+type fakeAgent struct{}
+
+func (fakeAgent) Name() string { return testProvider }
+
+func (fakeAgent) StructuredCommand(req agents.StructuredRequest) []string {
+	return []string{"fake-agent", string(req.Model), req.SchemaPath, req.Prompt}
+}
+
+func (fakeAgent) StructuredOutput(transcript []byte) (json.RawMessage, error) {
+	if !json.Valid(transcript) {
+		return nil, fmt.Errorf("%w: not JSON", agents.ErrNoStructuredOutput)
+	}
+	return transcript, nil
+}
+
+func (fakeAgent) ModelTiers() agents.ModelTiers {
+	return agents.ModelTiers{Cheap: testCheap, Strong: testStrong}
+}
+
+// stageHandler plays one stage: it writes the transcript and returns the
+// exit code.
+type stageHandler func(inv Invocation) int
+
+// fakeExecutor runs prepare and stage invocations in-process. Tests use
+// identical sandbox and host paths, so handlers write to inv paths directly.
+type fakeExecutor struct {
+	t       *testing.T
+	prepare stageHandler
+	stages  map[string]stageHandler
+
+	mu         sync.Mutex
+	stageCalls []Invocation
+}
+
+func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
+	for _, dir := range []string{inv.Dir, path.Dir(inv.Stdout), path.Dir(inv.Stderr)} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return 0, err
+		}
+	}
+	if inv.Argv[0] == "sh" {
+		return f.prepare(inv), nil
+	}
+	f.mu.Lock()
+	f.stageCalls = append(f.stageCalls, inv)
+	f.mu.Unlock()
+	handler, ok := f.stages[path.Base(inv.Dir)]
+	if !ok {
+		f.t.Errorf("unexpected stage invocation in %s", inv.Dir)
+		return 1, nil
+	}
+	return handler(inv), nil
+}
+
+func (f *fakeExecutor) stageCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.stageCalls)
+}
+
+// prepareFixture is what the fake prepare script writes.
+type prepareFixture struct {
+	headSHA   string
+	diff      string
+	headFiles map[string]string
+	baseFiles map[string]string
+	deps      map[string]string
+}
+
+func defaultPrepareFixture() prepareFixture {
+	return prepareFixture{
+		headSHA: testHeadSHA,
+		diff:    "diff --git a/sum.go b/sum.go\n--- a/sum.go\n+++ b/sum.go\n@@ -1 +1 @@\n-a\n+b\n",
+		headFiles: map[string]string{
+			goModName: "module example.com/sum\n\ngo 1.22\n",
+			testFile:  "package sum\n",
+		},
+		baseFiles: map[string]string{testFile: "package sum\n"},
+	}
+}
+
+// handler writes the fixture into the review dir named by prepare.sh's
+// first argument.
+func (p prepareFixture) handler(t *testing.T) stageHandler {
+	return func(inv Invocation) int {
+		review := inv.Argv[2]
+		files := map[string]string{
+			"meta/head_sha": p.headSHA,
+			"meta/base_sha": testBaseSHA,
+			"meta/base_ref": testBaseRef,
+			"pr.diff":       p.diff,
+		}
+		for name, data := range p.headFiles {
+			files[path.Join(headDir, name)] = data
+		}
+		for name, data := range p.baseFiles {
+			files[path.Join(baseDir, name)] = data
+		}
+		for eco, status := range p.deps {
+			files[path.Join(depsDir, eco+".status")] = status + "\n"
+		}
+		for name, data := range files {
+			writeTestFile(t, filepath.Join(review, name), data)
+		}
+		return 0
+	}
+}
+
+// exitPrepare is a prepare script that fails with code after writing
+// stderr.
+func exitPrepare(t *testing.T, code int, stderr string) stageHandler {
+	return func(inv Invocation) int {
+		writeTestFile(t, inv.Stderr, stderr)
+		return code
+	}
+}
+
+// answer is a stage that succeeds with findings.
+func answer(t *testing.T, findings ...candidateFinding) stageHandler {
+	return func(inv Invocation) int {
+		writeTestFile(t, inv.Stdout, string(mustFindingsJSON(t, findings...)))
+		return 0
+	}
+}
+
+// failStage is a stage whose CLI exits non-zero.
+func failStage(inv Invocation) int { return 2 }
+
+func sampleCandidate() candidateFinding {
+	return candidateFinding{
+		Title: "Loop skips the first element", Path: testFile, LineStart: 3, LineEnd: 4, Severity: 1,
+		Kind: KindDefect, Category: "logic", Trigger: "Sum([]int{1}) returns 0", Evidence: "sum.go:3 `i := 1`",
+		Introduced: true, Confidence: 0.9,
+	}
+}
+
+func writeTestFile(t *testing.T, name, data string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, os.WriteFile(name, []byte(data), 0o600))
+}
+
+func readTestFile(t *testing.T, dir, name string) []byte {
+	t.Helper()
+	data, err := fs.ReadFile(os.DirFS(dir), name)
+	require.NoError(t, err)
+	return data
+}
+
+// testPaths uses the same directories as both sandbox and host paths.
+func testPaths(t *testing.T, cache string) Paths {
+	t.Helper()
+	review := filepath.Join(t.TempDir(), "review")
+	out := filepath.Join(t.TempDir(), "out")
+	return Paths{
+		ReviewSandbox: review, ReviewHost: review,
+		OutSandbox: out, OutHost: out,
+		CacheHost:    cache,
+		RepoSandbox:  testRepoSandbox,
+		RepoIdentity: "/host/repo",
+	}
+}
+
+func quickRequest() Request {
+	return Request{Mode: ModeQuick, Agent: fakeAgent{}}
+}
+
+func mustFindingsJSON(t *testing.T, findings ...candidateFinding) json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(findingsOutput{Findings: append([]candidateFinding{}, findings...)})
+	require.NoError(t, err)
+	return data
+}
