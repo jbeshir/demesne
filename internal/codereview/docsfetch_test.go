@@ -12,10 +12,19 @@ import (
 
 const testDocJob = "docs-1"
 
+// jobOutDirs creates a research job's out directory and its docs directory.
+func jobOutDirs(t *testing.T) (out, docs string) {
+	t.Helper()
+	out = t.TempDir()
+	docs = filepath.Join(out, ResearchOutDocs)
+	require.NoError(t, os.Mkdir(docs, 0o750))
+	return out, docs
+}
+
 func TestReadJobDocs_HeadersCapsAndContainment(t *testing.T) {
 	outside := t.TempDir()
 	writeDoc(t, outside, "secret.md", []string{testDocURL}, "outside\n")
-	dir := t.TempDir()
+	out, dir := jobOutDirs(t)
 	writeTestFile(t, filepath.Join(dir, "a-noheader.md"), "# no header\n")
 	writeTestFile(t, filepath.Join(dir, "b-badsource.md"),
 		"---\nsource: javascript:alert(1)\nfetched: 2026-11-29\n---\nx\n")
@@ -28,7 +37,7 @@ func TestReadJobDocs_HeadersCapsAndContainment(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(dir, "notes.txt"), "ignored\n")
 
-	docs, rejected, err := readJobDocs(dir, testDocJob)
+	docs, rejected, err := readJobDocs(out, testDocJob)
 	require.NoError(t, err)
 
 	paths := make([]string, len(docs))
@@ -54,12 +63,25 @@ func TestReadJobDocs_HeadersCapsAndContainment(t *testing.T) {
 	assert.Equal(t, []string{"f4.md: over the 4-file cap", "f5.md: over the 4-file cap"}, rejected[3:])
 }
 
+func TestReadJobDocs_RefusesDocsDirLinkedOutOfOut(t *testing.T) {
+	outside := t.TempDir()
+	writeDoc(t, outside, "secret.md", []string{testDocURL}, "outside\n")
+	out := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(out, ResearchOutDocs)))
+
+	docs, rejected, err := readJobDocs(out, testDocJob)
+
+	require.ErrorIs(t, err, ErrNoDocs)
+	assert.Empty(t, docs)
+	assert.Empty(t, rejected)
+}
+
 func TestReadJobDocs_DedupesPlacedNames(t *testing.T) {
-	dir := t.TempDir()
+	out, dir := jobOutDirs(t)
 	writeDoc(t, dir, "A.md", []string{testDocURL}, "a\n")
 	writeDoc(t, dir, "a.md", []string{testDocURL}, "b\n")
 
-	docs, _, err := readJobDocs(dir, testDocJob)
+	docs, _, err := readJobDocs(out, testDocJob)
 	require.NoError(t, err)
 
 	require.Len(t, docs, 2)
@@ -68,16 +90,16 @@ func TestReadJobDocs_DedupesPlacedNames(t *testing.T) {
 }
 
 func TestReadJobDocs_NothingUsableIsErrNoDocs(t *testing.T) {
-	empty := t.TempDir()
-	_, _, err := readJobDocs(empty, testDocJob)
+	out, empty := jobOutDirs(t)
+	_, _, err := readJobDocs(out, testDocJob)
 	require.ErrorIs(t, err, ErrNoDocs)
 
-	_, _, err = readJobDocs(filepath.Join(empty, "missing"), testDocJob)
+	_, _, err = readJobDocs(t.TempDir(), testDocJob)
 	require.ErrorIs(t, err, ErrNoDocs)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	writeTestFile(t, filepath.Join(empty, "x.md"), "no header\n")
-	_, rejected, err := readJobDocs(empty, testDocJob)
+	_, rejected, err := readJobDocs(out, testDocJob)
 	require.ErrorIs(t, err, ErrNoDocs)
 	assert.Len(t, rejected, 1)
 }

@@ -170,19 +170,22 @@ func prepareReview(
 // resolveAndFetchDocs runs the review's docs research jobs alongside
 // deps.sh, then places the docs and writes prepare.json and the stage
 // context. Docs failures are recorded; only a dependency-resolution or
-// local write failure is returned.
+// local write failure is returned, and a dependency-resolution failure
+// cancels the research jobs still running.
 func resolveAndFetchDocs(
 	ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, req Request, rev revisions,
 	store checkpointStore, progress *progressLog,
 ) (preparation, error) {
-	plan := planDocs(req, manifestChanges(dirs.review, rev.ChangedFiles))
-	wait := startDocFetch(ctx, req.Docs, store, progress, plan)
-	depErr := resolveDependencies(ctx, exec, dirs, paths)
-	outcomes := wait()
-	if depErr != nil {
-		return preparation{}, depErr
+	plan := planDocs(req, manifestChanges(dirs.review, rev.ChangedFiles), newImports(dirs.review, rev.ChangedFiles))
+	for _, s := range plan.skipped {
+		progress.logf("docs: skipped %s (%s)", s.Subject, s.Reason)
 	}
-	docs, files, err := placeDocs(dirs.review, outcomes, plan.skipped)
+	fetch := startDocFetch(ctx, req.Docs, store, progress, plan)
+	if err := resolveDependencies(ctx, exec, dirs, paths); err != nil {
+		fetch.abandon()
+		return preparation{}, err
+	}
+	docs, files, err := placeDocs(dirs.review, fetch.wait(), plan.skipped)
 	if err != nil {
 		return preparation{}, err
 	}

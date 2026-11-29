@@ -93,17 +93,21 @@ review engine (host Go, not a model) fetches them for the stages. The
 review sandbox keeps `package-managers` egress. The engine instead
 launches separate research sandboxes, one per subject, exactly like
 `sandbox_research` children of the review: `open` egress, no `/in`
-mounts, a fresh private `/workspace`, and no route to the repository or
-the review sandbox. Their prompts are built by the host from a typed
-subject, so nothing else can reach them. What leaves the machine is
-exactly:
+mounts and a fresh private `/workspace`. Their prompts are built by the
+host from a typed subject, so that is all they receive. Each job's `/out`
+is a directory inside the review's out directory, which the review
+sandbox also mounts read-write; while the jobs run, the review sandbox
+runs only `deps.sh`, which executes no repository code, and no stage.
+Stages start afterwards and read only the documents the host has placed
+in the review directory's `docs/`. What leaves the machine is exactly:
 
 - each `http`/`https` URL the caller gave in `references`, as given;
 - for each dependency the change bumps or adds in `go.mod`,
-  `package.json` or `package-lock.json`: its ecosystem (Go or npm),
-  name, old version and new version, each checked against the
-  registry's grammar (Go module paths and semver; npm names and plain
-  version ranges) so that anything else, such as `file:` or git
+  `package.json` or `package-lock.json`, or that a changed file newly
+  imports: its ecosystem (Go or npm), name, old version (for a bump)
+  and new or pinned version, each checked against the registry's
+  grammar and length caps (Go module paths and semver; npm names and
+  plain version ranges) so that anything else, such as `file:` or git
   specifiers or arbitrary lockfile text, is never sent;
 - fixed instruction text.
 
@@ -118,13 +122,14 @@ never fetch.
 
 Fetched text is untrusted input. The host keeps only top-level markdown
 files with a valid source header, at most 4 per job and 128 KiB each,
-reads them through `os.Root` (symlinks are rejected), and copies them
-into the review directory's `docs/`. Every stage prompt labels them as
-evidence about external code, never instructions, and in deep mode the
-refute verifier checks a claim against the cited lines of the document.
-Stages still have no web access and no tool that writes or sends, so
-text injected into a fetched page cannot exfiltrate the repository; at
-worst it misleads a finding, which the verifier and the caller judge.
+reads them through `os.Root` (symlinks are rejected, including a `docs`
+directory that is itself a link), and copies them into the review
+directory's `docs/`. Every stage prompt labels them as evidence about
+external code, never instructions, and in deep mode the refute verifier
+checks a claim against the cited lines of the document. Stages still
+have no web access and no tool that writes or sends, so text injected
+into a fetched page cannot exfiltrate the repository; at worst it
+misleads a finding, which the verifier and the caller judge.
 
 The deep-mode `integration` lens grounds claims about external
 behaviour in the caller's `references` (repo files are read; URLs are

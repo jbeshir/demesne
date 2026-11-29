@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"path/filepath"
 
 	"github.com/jbeshir/demesne/internal/codereview"
 )
@@ -34,7 +33,7 @@ func (f reviewDocFetcher) Fetch(ctx context.Context, job codereview.DocJob) (str
 	if err != nil {
 		return "", fmt.Errorf("docs research %s: %w", job.Name, err)
 	}
-	return researchDocsDir(res)
+	return researchOutDir(res)
 }
 
 // reviewSpawnContext is the spawning context a review's docs jobs nest
@@ -69,11 +68,11 @@ func researchDocSpec(job codereview.DocJob, review *spawnContext) internalAgentS
 	}
 }
 
-// researchDocsDir is the host directory holding a finished docs job's
-// documents.
-func researchDocsDir(res AgentResult) (string, error) {
+// researchOutDir is the host directory mounted at a finished docs job's
+// /out.
+func researchOutDir(res AgentResult) (string, error) {
 	if res.ExitCode != 0 {
 		return "", fmt.Errorf("%w: exit %d", errDocResearchExited, res.ExitCode)
 	}
-	return filepath.Join(res.OutputPath, codereview.ResearchOutDocs), nil
+	return res.OutputPath, nil
 }

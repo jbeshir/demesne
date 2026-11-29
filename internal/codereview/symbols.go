@@ -1,6 +1,7 @@
 package codereview
 
 import (
+	"cmp"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -50,13 +51,17 @@ type NodePackage struct {
 }
 
 // ManifestChange is a dependency entry that differs between the base and
-// head versions of a go.mod, package.json or package-lock.json. Before is empty for an added
-// entry and After for a removed one.
+// head versions of a go.mod, package.json or package-lock.json. Before is
+// empty for an added entry and After for a removed one.
 type ManifestChange struct {
 	File   string `json:"file"`
 	Name   string `json:"name"`
 	Before string `json:"before"`
 	After  string `json:"after"`
+	// Indirect: the entry (at head, or at base when removed) is a go.mod
+	// "// indirect" requirement or a package-lock.json package that no
+	// package of the repository declares.
+	Indirect bool `json:"indirect"`
 }
 
 // Review-directory locations the symbol scan reads.
@@ -119,7 +124,7 @@ func goExternalImports(review *os.Root, changed []string) []GoImport {
 		if mod == nil {
 			continue
 		}
-		for _, imp := range goImportPaths(review, file) {
+		for _, imp := range goImportPaths(review, path.Join(headDir, file)) {
 			if seen[imp] || isStdlibImport(imp) {
 				continue
 			}
@@ -133,11 +138,11 @@ func goExternalImports(review *os.Root, changed []string) []GoImport {
 	return imports
 }
 
-// goImportPaths parses the import block of head/<file>. A file absent from
-// head (deleted) has none; one that does not parse contributes the imports
-// parsed before the error.
+// goImportPaths parses the import block of the review-relative file (under
+// head/ or base/). An absent file has none; one that does not parse
+// contributes the imports parsed before the error.
 func goImportPaths(review *os.Root, file string) []string {
-	src := readOrNil(review, path.Join(headDir, file))
+	src := readOrNil(review, file)
 	if src == nil {
 		return nil
 	}
@@ -256,10 +261,8 @@ func nodeExternalPackages(review *os.Root, changed []string) []NodePackage {
 		if !slices.Contains(nodeSourceExts, path.Ext(file)) {
 			continue
 		}
-		src := readOrNil(review, path.Join(headDir, file))
-		for _, m := range nodeSpecifier.FindAllSubmatch(src, -1) {
-			name, ok := nodePackageName(string(m[1]))
-			if !ok || seen[name] {
+		for _, name := range nodePackageNames(readOrNil(review, path.Join(headDir, file))) {
+			if seen[name] {
 				continue
 			}
 			pkg := nodePackage(review, name)
@@ -271,6 +274,18 @@ func nodeExternalPackages(review *os.Root, changed []string) []NodePackage {
 	}
 	slices.SortFunc(pkgs, func(a, b NodePackage) int { return strings.Compare(a.Package, b.Package) })
 	return pkgs
+}
+
+// nodePackageNames are the packages of src's bare import specifiers, in
+// source order.
+func nodePackageNames(src []byte) []string {
+	var names []string
+	for _, m := range nodeSpecifier.FindAllSubmatch(src, -1) {
+		if name, ok := nodePackageName(string(m[1])); ok {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // nodePackageName returns the package of a bare specifier ("@scope/name"
@@ -310,14 +325,19 @@ func nodePackage(review *os.Root, name string) NodePackage {
 var packageDepSections = []string{"dependencies", "devDependencies", "peerDependencies", "optionalDependencies"}
 
 // readPackageDeps returns name → version range across a package.json's
-// dependency sections (the first section declaring a name wins). A missing
-// or malformed file declares nothing.
+// dependency sections. A missing or malformed file declares nothing.
 func readPackageDeps(review *os.Root, name string) map[string]string {
-	deps := map[string]string{}
 	var manifest map[string]json.RawMessage
 	if json.Unmarshal(readOrNil(review, name), &manifest) != nil {
-		return deps
+		return map[string]string{}
 	}
+	return declaredDeps(manifest)
+}
+
+// declaredDeps returns name → version range across a package manifest's
+// dependency sections (the first section declaring a name wins).
+func declaredDeps(manifest map[string]json.RawMessage) map[string]string {
+	deps := map[string]string{}
 	for _, section := range packageDepSections {
 		var entries map[string]string
 		if json.Unmarshal(manifest[section], &entries) != nil {
@@ -332,16 +352,33 @@ func readPackageDeps(review *os.Root, name string) map[string]string {
 	return deps
 }
 
-// readGoRequires returns module → version for a go.mod's requirements. A
-// missing or malformed file requires nothing.
-func readGoRequires(review *os.Root, name string) map[string]string {
-	reqs := map[string]string{}
+// manifestEntry is one dependency entry of a go.mod, package.json or
+// package-lock.json.
+type manifestEntry struct {
+	version string
+	// indirect: see ManifestChange.Indirect.
+	indirect bool
+}
+
+// readPackageEntries returns a package.json's dependencies, all direct.
+func readPackageEntries(review *os.Root, name string) map[string]manifestEntry {
+	entries := map[string]manifestEntry{}
+	for dep, version := range readPackageDeps(review, name) {
+		entries[dep] = manifestEntry{version: version}
+	}
+	return entries
+}
+
+// readGoRequires returns module → requirement for a go.mod's requirements.
+// A missing or malformed file requires nothing.
+func readGoRequires(review *os.Root, name string) map[string]manifestEntry {
+	reqs := map[string]manifestEntry{}
 	f, err := modfile.Parse(name, readOrNil(review, name), nil)
 	if err != nil {
 		return reqs
 	}
 	for _, r := range f.Require {
-		reqs[r.Mod.Path] = r.Mod.Version
+		reqs[r.Mod.Path] = manifestEntry{version: r.Mod.Version, indirect: r.Indirect}
 	}
 	return reqs
 }
@@ -349,12 +386,12 @@ func readGoRequires(review *os.Root, name string) map[string]string {
 func manifestChanges(review *os.Root, changed []string) []ManifestChange {
 	changes := []ManifestChange{}
 	for _, file := range changed {
-		var read func(*os.Root, string) map[string]string
+		var read func(*os.Root, string) map[string]manifestEntry
 		switch path.Base(file) {
 		case goModName:
 			read = readGoRequires
 		case packageJSON:
-			read = readPackageDeps
+			read = readPackageEntries
 		case packageLock:
 			read = readLockedPackages
 		default:
@@ -367,18 +404,26 @@ func manifestChanges(review *os.Root, changed []string) []ManifestChange {
 	return changes
 }
 
-// diffDeps lists the entries that differ between two dependency maps, by
-// name.
-func diffDeps(file string, before, after map[string]string) []ManifestChange {
+// diffDeps lists the entries whose version differs between two dependency
+// maps, by name.
+func diffDeps(file string, before, after map[string]manifestEntry) []ManifestChange {
 	var changes []ManifestChange
 	for name, b := range before {
-		if a := after[name]; a != b {
-			changes = append(changes, ManifestChange{File: file, Name: name, Before: b, After: a})
+		a, ok := after[name]
+		if a.version == b.version {
+			continue
 		}
+		indirect := b.indirect
+		if ok {
+			indirect = a.indirect
+		}
+		changes = append(changes, ManifestChange{
+			File: file, Name: name, Before: b.version, After: a.version, Indirect: indirect,
+		})
 	}
 	for name, a := range after {
 		if _, ok := before[name]; !ok {
-			changes = append(changes, ManifestChange{File: file, Name: name, After: a})
+			changes = append(changes, ManifestChange{File: file, Name: name, After: a.version, Indirect: a.indirect})
 		}
 	}
 	slices.SortFunc(changes, func(x, y ManifestChange) int { return strings.Compare(x.Name, y.Name) })
@@ -400,23 +445,105 @@ func changedLockfiles(changed []string) []string {
 }
 
 // readLockedPackages returns install path (node_modules/ trimmed, e.g.
-// "react" or "a/node_modules/b") → version from a package-lock.json's
-// packages map (lockfileVersion 2 and 3). A missing or malformed file, or
-// an older lockfile, locks nothing.
-func readLockedPackages(review *os.Root, name string) map[string]string {
-	locked := map[string]string{}
+// "react" or "a/node_modules/b") → locked entry from a package-lock.json's
+// packages map (lockfileVersion 2 and 3). An entry is direct when it is
+// installed at the top level and the dependencies of a package of the
+// repository (the root "" or a workspace) declare it. A missing or
+// malformed file, or an older lockfile, locks nothing.
+func readLockedPackages(review *os.Root, name string) map[string]manifestEntry {
+	locked := map[string]manifestEntry{}
 	var lock struct {
-		Packages map[string]struct {
-			Version string `json:"version"`
-		} `json:"packages"`
+		Packages map[string]map[string]json.RawMessage `json:"packages"`
 	}
 	if json.Unmarshal(readOrNil(review, name), &lock) != nil {
 		return locked
 	}
+	declared := map[string]bool{}
 	for key, pkg := range lock.Packages {
-		if installPath, ok := strings.CutPrefix(key, nodeModules+"/"); ok {
-			locked[installPath] = pkg.Version
+		if !strings.HasPrefix(key, nodeModules+"/") && !strings.Contains(key, "/"+nodeModules+"/") {
+			for dep := range declaredDeps(pkg) {
+				declared[dep] = true
+			}
 		}
 	}
+	for key, pkg := range lock.Packages {
+		installPath, ok := strings.CutPrefix(key, nodeModules+"/")
+		if !ok {
+			continue
+		}
+		var version string
+		if json.Unmarshal(pkg["version"], &version) != nil {
+			continue
+		}
+		locked[installPath] = manifestEntry{version: version, indirect: !declared[installPath]}
+	}
 	return locked
+}
+
+// importedDependency is an external Go module or npm package that the
+// changed files import at head and none of them imported at base, at its
+// pinned head version.
+type importedDependency struct {
+	ecosystem, name, version string
+	// exact: version is exact (go.mod, package-lock.json or the installed
+	// package) rather than a package.json range.
+	exact bool
+}
+
+// newImports lists the dependencies the changed files newly import: Go
+// modules with a package imported at head by a changed file and by none
+// of them at base, and npm packages likewise. Go modules replaced by a
+// local directory are not dependencies to fetch docs for, and an npm
+// package with no locked, installed or declared version is left out.
+func newImports(review *os.Root, changed []string) []importedDependency {
+	return append(newGoImports(review, changed), newNodeImports(review, changed)...)
+}
+
+func newGoImports(review *os.Root, changed []string) []importedDependency {
+	atBase := map[string]bool{}
+	for _, file := range changed {
+		if strings.HasSuffix(file, goSourceSuffix) {
+			for _, imp := range goImportPaths(review, path.Join(baseDir, file)) {
+				atBase[imp] = true
+			}
+		}
+	}
+	deps := []importedDependency{}
+	seen := map[string]bool{}
+	for _, gi := range goExternalImports(review, changed) {
+		if atBase[gi.Import] || gi.Version == "" || seen[gi.Module] {
+			continue
+		}
+		seen[gi.Module] = true
+		deps = append(deps, importedDependency{ecosystem: ecosystemGo, name: gi.Module, version: gi.Version, exact: true})
+	}
+	return deps
+}
+
+func newNodeImports(review *os.Root, changed []string) []importedDependency {
+	atBase := map[string]bool{}
+	for _, file := range changed {
+		if slices.Contains(nodeSourceExts, path.Ext(file)) {
+			for _, name := range nodePackageNames(readOrNil(review, path.Join(baseDir, file))) {
+				atBase[name] = true
+			}
+		}
+	}
+	locked := readLockedPackages(review, path.Join(headDir, packageLock))
+	declared := readPackageDeps(review, path.Join(headDir, packageJSON))
+	deps := []importedDependency{}
+	for _, pkg := range nodeExternalPackages(review, changed) {
+		if atBase[pkg.Package] {
+			continue
+		}
+		d := importedDependency{ecosystem: ecosystemNPM, name: pkg.Package, exact: true}
+		d.version = cmp.Or(locked[pkg.Package].version, pkg.Version)
+		if d.version == "" {
+			d.version, d.exact = declared[pkg.Package], false
+		}
+		if d.version != "" {
+			deps = append(deps, d)
+		}
+	}
+	return deps
 }

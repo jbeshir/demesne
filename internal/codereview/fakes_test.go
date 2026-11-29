@@ -263,8 +263,8 @@ func mustFindingsJSON(t *testing.T, findings ...candidateFinding) json.RawMessag
 }
 
 // fakeDocFetcher plays research jobs: Fetch records the job, gives handle a
-// fresh directory to write the job's documents into, and returns it (or
-// handle's error).
+// fresh job out directory's docs directory to write the job's documents
+// into, and returns the out directory (or handle's error).
 type fakeDocFetcher struct {
 	t      *testing.T
 	handle func(job DocJob, dir string) error
@@ -277,11 +277,15 @@ func (f *fakeDocFetcher) Fetch(_ context.Context, job DocJob) (string, error) {
 	f.mu.Lock()
 	f.jobs = append(f.jobs, job)
 	f.mu.Unlock()
-	dir := f.t.TempDir()
-	if err := f.handle(job, dir); err != nil {
+	out := f.t.TempDir()
+	docs := filepath.Join(out, ResearchOutDocs)
+	if err := os.Mkdir(docs, 0o750); err != nil {
 		return "", err
 	}
-	return dir, nil
+	if err := f.handle(job, docs); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 func (f *fakeDocFetcher) recorded() []DocJob {

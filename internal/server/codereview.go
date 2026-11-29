@@ -46,19 +46,19 @@ Modes:
 
 Docs fetch ('fetch_docs', default true): while dependencies resolve, the
 host launches isolated research sandboxes (open egress, no repository
-mounts, cheap tier) that fetch the reference URLs and, for dependencies
-the change bumps or adds in go.mod/package.json/package-lock.json, their
-official docs and the release notes between the two versions. Only those
-URLs and dependency names and versions leave the machine, never repository
-code or diff content; set fetch_docs false when dependency names are
-sensitive. It runs in deep mode, in standard mode only when there is a URL
-reference or a dependency bump, never in quick mode. The fetched text is
-untrusted input: it is size-capped, header-checked and placed in the
-review's docs/ directory, and stages cite it as docs/<file>:line with its
-source URL. A failed fetch is recorded in review.json 'docs' and never
-fails the review. In deep mode the integration lens grounds external
-claims in references, fetched docs and dependency source only; other URLs
-ground nothing.
+mounts, cheap tier) that fetch the reference URLs and the official docs of
+dependencies the change bumps or adds in go.mod/package.json/package-lock.json
+or newly imports, with the release notes between the two versions for a
+bump. Only those URLs and dependency names and versions leave the machine,
+never repository code or diff content; set fetch_docs false when
+dependency names are sensitive. It runs in deep mode, in standard mode only
+when there is a URL reference or a dependency bump, never in quick mode.
+The fetched text is untrusted input: it is size-capped, header-checked and
+placed in the review's docs/ directory, and stages cite it as
+docs/<file>:line with its source URL. A failed fetch is recorded in
+review.json 'docs' and never fails the review. In deep mode the integration
+lens grounds external claims in references, fetched docs and dependency
+source only; other URLs ground nothing.
 
 The review sandbox's egress is always 'package-managers' (for dependency
 resolution); stages have no web access, and 'open' is never given to the

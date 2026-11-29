@@ -3,6 +3,7 @@ package codereview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -41,9 +42,9 @@ type StageAgent interface {
 }
 
 // DocFetcher runs the research jobs that fetch external documentation for a
-// review. Fetch runs job to completion and returns the host directory that
-// holds what the job wrote under /out/<ResearchOutDocs>. Safe for concurrent
-// use.
+// review. Fetch runs job to completion and returns the host directory
+// mounted at the job's /out; the engine reads the documents from its
+// ResearchOutDocs directory. Safe for concurrent use.
 type DocFetcher interface {
 	Fetch(ctx context.Context, job DocJob) (string, error)
 }
@@ -103,7 +104,8 @@ type Request struct {
 	// FetchDocs fetches external docs for reference URLs and changed
 	// dependencies (standard and deep modes; see planDocs).
 	FetchDocs bool
-	// Docs runs the docs research jobs.
+	// Docs runs the docs research jobs; Run requires it when FetchDocs is
+	// set (ErrNoDocFetcher).
 	Docs DocFetcher
 }
 
@@ -128,6 +130,10 @@ const (
 	ProgressLogName = "progress.log"
 )
 
+// ErrNoDocFetcher is returned by Run for a request that fetches docs but
+// has no DocFetcher to run the research jobs.
+var ErrNoDocFetcher = errors.New("docs fetching requested without a docs fetcher")
+
 // dirPerm and filePerm are the permissions for everything the engine writes.
 const (
 	dirPerm  = 0o750
@@ -140,6 +146,9 @@ const (
 func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, error) {
 	if err := req.Validate(); err != nil {
 		return Result{}, err
+	}
+	if req.FetchDocs && req.Docs == nil {
+		return Result{}, ErrNoDocFetcher
 	}
 	dirs, err := openReviewDirs(paths)
 	if err != nil {

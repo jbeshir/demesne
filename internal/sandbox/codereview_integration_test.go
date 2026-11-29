@@ -241,7 +241,9 @@ echo FIXTURE_OK`
 // Slow: builds the review image on first use, runs research sandboxes and
 // makes real Anthropic API round-trips. Model output varies, so it asserts
 // only that some finding lands on the planted file and that the docs
-// fetch was attempted; a failed docs job is logged, not asserted.
+// fetch was attempted; a failed docs job is logged, not asserted, but an
+// ok one must have placed its documents and listed them in
+// meta/context.md.
 func TestRunner_Integration_CodeReviewDependencyDocs(t *testing.T) {
 	oauthToken := os.Getenv("DEMESNE_CLAUDE_CODE_OAUTH_TOKEN")
 	require.NotEmpty(t, oauthToken,
@@ -272,7 +274,10 @@ func TestRunner_Integration_CodeReviewDependencyDocs(t *testing.T) {
 	readOutputJSON(t, res.OutputPath, "review.json", &summary)
 	results, ok := readResultsFile(res.OutputPath)
 	require.True(t, ok, "results.json missing or invalid")
-	assertDocsFetchAttempted(t, summary.Docs, results)
+	reviewDir := reviewPaths(runner.cfg.OutputRoot,
+		sandboxLayout{jobID: res.JobID, workspaceHost: filepath.Join(runner.cfg.OutputRoot, string(res.JobID), "workspace")},
+		codeReviewSpec{}).ReviewHost
+	assertDocsFetched(t, summary.Docs, results, reviewDir)
 
 	var findings []codereview.Finding
 	readOutputJSON(t, res.OutputPath, "findings.json", &findings)
@@ -312,10 +317,10 @@ func depStatus(prepared codereview.Prepared, eco string) codereview.DependencySt
 	return ""
 }
 
-// assertDocsFetchAttempted checks that the bump planned a docs job for the
-// module, and that every ok job placed sourced documents and ran as a
-// child of the review.
-func assertDocsFetchAttempted(t *testing.T, docs codereview.DocsReport, results Results) {
+// assertDocsFetched checks that the bump planned a docs job for the module,
+// and that every ok job ran as a child of the review and placed sourced
+// documents in reviewDir's docs/ that meta/context.md lists.
+func assertDocsFetched(t *testing.T, docs codereview.DocsReport, results Results, reviewDir string) {
 	t.Helper()
 	require.NotEmpty(t, docs.Jobs, "no docs job recorded; skipped: %+v", docs.Skipped)
 	assert.Contains(t, docs.Jobs[0].Subject, depsFixtureModule)
@@ -328,8 +333,15 @@ func assertDocsFetchAttempted(t *testing.T, docs codereview.DocsReport, results 
 		for _, f := range job.Files {
 			assert.NotEmpty(t, f.Sources, "%s has no source", f.Path)
 		}
-		if job.Status == codereview.DocJobOK {
-			assert.Contains(t, results.Children, job.Name, "docs job %s not in results.json children", job.Name)
+		if job.Status != codereview.DocJobOK {
+			continue
+		}
+		assert.Contains(t, results.Children, job.Name, "docs job %s not in results.json children", job.Name)
+		stageContext, err := os.ReadFile(filepath.Join(reviewDir, "meta", "context.md"))
+		require.NoError(t, err)
+		for _, f := range job.Files {
+			assert.FileExists(t, filepath.Join(reviewDir, filepath.FromSlash(f.Path)))
+			assert.Contains(t, string(stageContext), "`"+f.Path+"`", "meta/context.md does not list %s", f.Path)
 		}
 	}
 }

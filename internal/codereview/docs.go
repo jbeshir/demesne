@@ -76,25 +76,51 @@ func (u referenceURL) task() string {
 	return fmt.Sprintf("Fetch %s and save its readable text.", string(u))
 }
 
-// dependencyChange is a dependency a manifest bumps (from set) or adds
-// (from empty). transitive and exact only rank changes; they never reach
-// the prompt.
+// dependencyChangeKind is how a change affects a dependency, in rank
+// order.
+type dependencyChangeKind int
+
+// Dependency change kinds.
+const (
+	// dependencyBumped: a manifest changes its version.
+	dependencyBumped dependencyChangeKind = iota
+	// dependencyAdded: a manifest newly lists it.
+	dependencyAdded
+	// dependencyImported: the changed files newly import it, and no
+	// manifest change names it.
+	dependencyImported
+)
+
+// dependencyChange is a dependency the change bumps (from set), adds or
+// newly imports, at version to. direct and exact only rank changes; they
+// never reach the prompt.
 type dependencyChange struct {
+	kind                      dependencyChangeKind
 	ecosystem, name, from, to string
-	// transitive: a package-lock.json entry nested under another package.
-	transitive bool
+	// direct: the repository depends on it itself (not a go.mod
+	// "// indirect" requirement or a package-lock.json package no
+	// repository package declares).
+	direct bool
 	// exact: the versions are exact (go.mod, package-lock.json) rather
 	// than package.json ranges.
 	exact bool
 }
 
-func (d dependencyChange) bump() bool { return d.from != "" }
+func (d dependencyChange) bump() bool { return d.kind == dependencyBumped }
 
 func (d dependencyChange) String() string {
 	if d.bump() {
 		return fmt.Sprintf("%s %s %s -> %s", d.ecosystem, d.name, d.from, d.to)
 	}
-	return fmt.Sprintf("%s %s (added) %s", d.ecosystem, d.name, d.to)
+	return fmt.Sprintf("%s %s (%s) %s", d.ecosystem, d.name, d.newly(), d.to)
+}
+
+// newly is what the change newly does to a dependency it does not bump.
+func (d dependencyChange) newly() string {
+	if d.kind == dependencyImported {
+		return "imported"
+	}
+	return "added"
 }
 
 func (d dependencyChange) task() string {
@@ -103,8 +129,8 @@ func (d dependencyChange) task() string {
 		kind, docs = "Go module", fmt.Sprintf(" (pkg.go.dev/%s@%s)", d.name, d.to)
 	}
 	if !d.bump() {
-		return fmt.Sprintf("The %s %s is newly added at %s. Save its official documentation at %s%s.",
-			kind, d.name, d.to, d.to, docs)
+		return fmt.Sprintf("The %s %s is newly %s at %s. Save its official documentation at %s%s.",
+			kind, d.name, d.newly(), d.to, d.to, docs)
 	}
 	return fmt.Sprintf("The %s %s changes from %s to %s. Save (1) its official documentation at %s%s, and "+
 		"(2) the release notes or changelog entries for every release after %s, up to and including %s, from the "+
@@ -142,11 +168,12 @@ type docPlan struct {
 	skipped []SkippedDoc
 }
 
-// planDocs plans the review's research jobs from its reference URLs and
-// the dependencies its manifests bump or add: bumps first, each kind
-// capped, and gated on the request's mode and FetchDocs.
-func planDocs(req Request, changes []ManifestChange) docPlan {
-	deps, skipped := dependencyChanges(changes)
+// planDocs plans the review's research jobs from its reference URLs, the
+// dependencies its manifests bump or add and the dependencies its changed
+// files newly import: ranked (see rankDependencies), each kind capped, and
+// gated on the request's mode and FetchDocs.
+func planDocs(req Request, changes []ManifestChange, imports []importedDependency) docPlan {
+	deps, skipped := dependencyChanges(changes, imports)
 	deps = rankDependencies(deps)
 	urls := referenceURLs(req.References)
 	depSubjects := make([]docSubject, len(deps))
@@ -218,65 +245,103 @@ var (
 	npmVersionRE = regexp.MustCompile(`^[~^]?v?\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.-]+)?$`)
 )
 
-// maxNPMNameLen is npm's limit on a package name's length.
-const maxNPMNameLen = 214
+// Length caps on what reaches a research prompt.
+const (
+	// maxNPMNameLen is npm's limit on a package name's length.
+	maxNPMNameLen = 214
+	// maxGoModulePathLen bounds a Go module path; real ones are far
+	// shorter.
+	maxGoModulePathLen = 256
+	// maxDependencyVersionLen bounds a version, prerelease and build
+	// suffixes included.
+	maxDependencyVersionLen = 128
+)
 
-// dependencyChanges maps the manifests' bumps and additions to the
-// dependencies they change, skipping those whose name or versions are not
-// publishable. Removals are ignored.
-func dependencyChanges(changes []ManifestChange) ([]dependencyChange, []SkippedDoc) {
+// dependencyChanges maps the manifests' bumps and additions, then the new
+// imports no manifest change names, to the dependencies they change,
+// skipping those whose name or versions are not publishable. Removals are
+// ignored.
+func dependencyChanges(changes []ManifestChange, imports []importedDependency) ([]dependencyChange, []SkippedDoc) {
 	var deps []dependencyChange
 	skipped := []SkippedDoc{}
-	for _, c := range changes {
-		if c.After == "" {
-			continue
-		}
-		d := dependencyChange{ecosystem: ecosystemNPM, name: c.Name, from: c.Before, to: c.After, exact: true}
-		switch path.Base(c.File) {
-		case goModName:
-			d.ecosystem = ecosystemGo
-		case packageJSON:
-			d.exact = false
-		case packageLock:
-			if i := strings.LastIndex(c.Name, nodeModules+"/"); i >= 0 {
-				d.name, d.transitive = c.Name[i+len(nodeModules)+1:], true
-			}
-		}
+	inManifest := map[[2]string]bool{}
+	add := func(d dependencyChange) {
 		if !publishable(d) {
 			skipped = append(skipped, SkippedDoc{Subject: d.String(), Reason: DocSkipUnpublishable})
-			continue
+			return
 		}
 		deps = append(deps, d)
+	}
+	for _, c := range changes {
+		d := manifestDependency(c)
+		inManifest[[2]string{d.ecosystem, d.name}] = true
+		if c.After != "" {
+			add(d)
+		}
+	}
+	for _, imp := range imports {
+		if !inManifest[[2]string{imp.ecosystem, imp.name}] {
+			add(dependencyChange{
+				kind: dependencyImported, ecosystem: imp.ecosystem, name: imp.name, to: imp.version,
+				direct: true, exact: imp.exact,
+			})
+		}
 	}
 	return deps, skipped
 }
 
+// manifestDependency is the dependency change c records; a nested
+// package-lock.json entry ("a/node_modules/b") is named by its package.
+func manifestDependency(c ManifestChange) dependencyChange {
+	d := dependencyChange{
+		kind: dependencyAdded, ecosystem: ecosystemNPM, name: c.Name, from: c.Before, to: c.After,
+		direct: !c.Indirect, exact: true,
+	}
+	if c.Before != "" {
+		d.kind = dependencyBumped
+	}
+	switch path.Base(c.File) {
+	case goModName:
+		d.ecosystem = ecosystemGo
+	case packageJSON:
+		d.exact = false
+	case packageLock:
+		if i := strings.LastIndex(c.Name, nodeModules+"/"); i >= 0 {
+			d.name = c.Name[i+len(nodeModules)+1:]
+		}
+	}
+	return d
+}
+
 // publishable reports whether d's name and versions are ones its
-// ecosystem's public registry publishes.
+// ecosystem's public registry publishes, within the length caps.
 func publishable(d dependencyChange) bool {
 	versions := []string{d.to}
 	if d.bump() {
 		versions = append(versions, d.from)
 	}
+	if slices.ContainsFunc(versions, func(v string) bool { return len(v) > maxDependencyVersionLen }) {
+		return false
+	}
 	if d.ecosystem == ecosystemGo {
-		return module.CheckPath(d.name) == nil && !slices.ContainsFunc(versions, func(v string) bool {
-			return !semver.IsValid(v)
-		})
+		return len(d.name) <= maxGoModulePathLen && module.CheckPath(d.name) == nil &&
+			!slices.ContainsFunc(versions, func(v string) bool { return !semver.IsValid(v) })
 	}
 	return len(d.name) <= maxNPMNameLen && npmNameRE.MatchString(d.name) &&
 		!slices.ContainsFunc(versions, func(v string) bool { return !npmVersionRE.MatchString(v) })
 }
 
-// rankDependencies orders deps bumps first, then direct before
-// transitive, then exact versions before ranges, then by ecosystem and
-// name, and keeps the first entry for each dependency, so a lockfile's
-// exact versions win over package.json's ranges.
+// rankDependencies orders deps bumps first, then additions, then new
+// imports; within each, direct dependencies before indirect ones, then
+// exact versions before ranges, then by ecosystem and name. It keeps the
+// first entry for each dependency, so a lockfile's exact versions win over
+// package.json's ranges.
 func rankDependencies(deps []dependencyChange) []dependencyChange {
 	ranked := slices.Clone(deps)
 	slices.SortStableFunc(ranked, func(a, b dependencyChange) int {
 		return cmp.Or(
-			compareFirst(a.bump(), b.bump()),
-			compareFirst(!a.transitive, !b.transitive),
+			cmp.Compare(a.kind, b.kind),
+			compareFirst(a.direct, b.direct),
 			compareFirst(a.exact, b.exact),
 			strings.Compare(a.ecosystem, b.ecosystem),
 			strings.Compare(a.name, b.name),

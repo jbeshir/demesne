@@ -81,11 +81,17 @@ const (
 	docFileSuffix = ".md"
 )
 
-// fetchedDoc is one accepted document; a job's []fetchedDoc is its
-// checkpoint output.
+// fetchedDoc is one accepted document.
 type fetchedDoc struct {
 	File    DocFile `json:"file"`
 	Content []byte  `json:"content"`
+}
+
+// fetchedJob is a successful research job's checkpoint output: its
+// accepted documents and the files it rejected.
+type fetchedJob struct {
+	Docs     []fetchedDoc `json:"docs"`
+	Rejected []string     `json:"rejected"`
 }
 
 // docJobOutcome is how one planned research job ended.
@@ -97,23 +103,38 @@ type docJobOutcome struct {
 	err      error
 }
 
+// docFetch is a plan's running research jobs. Exactly one of wait and
+// abandon must be called.
+type docFetch struct {
+	wg       *sync.WaitGroup
+	cancel   context.CancelFunc
+	outcomes []docJobOutcome
+}
+
 // startDocFetch runs plan's research jobs concurrently, each bounded by
-// docsFetchTimeout. The returned function waits for them and returns their
-// outcomes in plan order; the caller must call it on every path.
+// docsFetchTimeout.
 func startDocFetch(
 	ctx context.Context, fetcher DocFetcher, store checkpointStore, progress *progressLog, plan docPlan,
-) func() []docJobOutcome {
+) docFetch {
 	ctx, cancel := context.WithTimeout(ctx, docsFetchTimeout)
-	outcomes := make([]docJobOutcome, len(plan.jobs))
-	var wg sync.WaitGroup
+	f := docFetch{wg: &sync.WaitGroup{}, cancel: cancel, outcomes: make([]docJobOutcome, len(plan.jobs))}
 	for i, p := range plan.jobs {
-		wg.Go(func() { outcomes[i] = fetchDoc(ctx, fetcher, store, progress, p) })
+		f.wg.Go(func() { f.outcomes[i] = fetchDoc(ctx, fetcher, store, progress, p) })
 	}
-	return func() []docJobOutcome {
-		wg.Wait()
-		cancel()
-		return outcomes
-	}
+	return f
+}
+
+// wait waits for the jobs and returns their outcomes in plan order.
+func (f docFetch) wait() []docJobOutcome {
+	f.wg.Wait()
+	f.cancel()
+	return f.outcomes
+}
+
+// abandon cancels the jobs still running and waits for them to stop.
+func (f docFetch) abandon() {
+	f.cancel()
+	f.wg.Wait()
 }
 
 // fetchDoc reuses p's checkpoint when its digest matches, else runs the
@@ -124,24 +145,24 @@ func fetchDoc(
 	name := p.job.Name
 	digest := docDigest(p.job)
 	if output, ok := store.load(name, digest); ok {
-		var docs []fetchedDoc
-		if json.Unmarshal(output, &docs) == nil && len(docs) > 0 {
+		var saved fetchedJob
+		if json.Unmarshal(output, &saved) == nil && len(saved.Docs) > 0 {
 			progress.logf("%s: cached (%s)", name, p.subject)
-			return docJobOutcome{planned: p, docs: docs, rejected: []string{}, cached: true}
+			return docJobOutcome{planned: p, docs: saved.Docs, rejected: saved.Rejected, cached: true}
 		}
 	}
 	progress.logf("%s: started (%s, model %s)", name, p.subject, p.job.Model)
-	dir, err := fetcher.Fetch(ctx, p.job)
+	out, err := fetcher.Fetch(ctx, p.job)
 	if err != nil {
 		progress.logf("%s: failed: %v", name, err)
 		return docJobOutcome{planned: p, rejected: []string{}, err: err}
 	}
-	docs, rejected, err := readJobDocs(dir, name)
+	docs, rejected, err := readJobDocs(out, name)
 	if err != nil {
 		progress.logf("%s: failed: %v", name, err)
 		return docJobOutcome{planned: p, rejected: rejected, err: err}
 	}
-	output, err := json.Marshal(docs)
+	output, err := json.Marshal(fetchedJob{Docs: docs, Rejected: rejected})
 	if err == nil {
 		err = store.save(name, checkpoint{InputDigest: digest, Output: output})
 	}
@@ -165,14 +186,20 @@ func docDigest(job DocJob) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// readJobDocs reads the top-level regular markdown files job wrote in dir,
-// in name order, without following links out of dir. It accepts at most
+// readJobDocs reads the top-level regular markdown files job wrote in the
+// ResearchOutDocs directory of its out directory, in name order, without
+// following links out of out or of that directory. It accepts at most
 // maxDocFilesPerJob files with a valid header, each cut to maxDocBytes, and
 // names them docs/<job>-<slug>.md. The rejected files are returned as
 // "name: reason"; ErrNoDocs is returned when none is accepted.
-func readJobDocs(dir, job string) ([]fetchedDoc, []string, error) {
+func readJobDocs(out, job string) ([]fetchedDoc, []string, error) {
 	rejected := []string{}
-	root, err := os.OpenRoot(dir)
+	outRoot, err := os.OpenRoot(out)
+	if err != nil {
+		return nil, rejected, fmt.Errorf("%w: %w", ErrNoDocs, err)
+	}
+	defer func() { _ = outRoot.Close() }()
+	root, err := outRoot.OpenRoot(ResearchOutDocs)
 	if err != nil {
 		return nil, rejected, fmt.Errorf("%w: %w", ErrNoDocs, err)
 	}

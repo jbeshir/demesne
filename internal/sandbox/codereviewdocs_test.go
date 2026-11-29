@@ -58,12 +58,12 @@ func TestReviewSpawnContext_NestsResearchUnderReviewOut(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestResearchDocsDir(t *testing.T) {
-	dir, err := researchDocsDir(AgentResult{OutputPath: testDocsJobOut})
+func TestResearchOutDir(t *testing.T) {
+	dir, err := researchOutDir(AgentResult{OutputPath: testDocsJobOut})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(testDocsJobOut, codereview.ResearchOutDocs), dir)
+	assert.Equal(t, testDocsJobOut, dir)
 
-	_, err = researchDocsDir(AgentResult{OutputPath: testDocsJobOut, ExitCode: 2})
+	_, err = researchOutDir(AgentResult{OutputPath: testDocsJobOut, ExitCode: 2})
 	require.ErrorIs(t, err, errDocResearchExited)
 }
 

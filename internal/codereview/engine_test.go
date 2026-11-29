@@ -1,6 +1,7 @@
 package codereview
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -508,9 +509,15 @@ func TestRun_OverlapsDocsWithDependencyResolution(t *testing.T) {
 func TestRun_ReusesCachedDocsAndStageCheckpoints(t *testing.T) {
 	cache := t.TempDir()
 	stages := map[string]stageHandler{stageGeneralist: answer(t)}
-	_, err := Run(t.Context(), newExecutor(t, docsFixture("x"), stages), testPaths(t, cache),
-		docsRequest(ModeStandard, rateDocFetcher(t, "rate docs\n")))
+	withJunk := &fakeDocFetcher{t: t, handle: func(_ DocJob, dir string) error {
+		writeDoc(t, dir, "rate.md", []string{testRateDocURL}, "rate docs\n")
+		writeTestFile(t, filepath.Join(dir, "junk.md"), "no header\n")
+		return nil
+	}}
+	first, err := Run(t.Context(), newExecutor(t, docsFixture("x"), stages), testPaths(t, cache),
+		docsRequest(ModeStandard, withJunk))
 	require.NoError(t, err)
+	require.Len(t, first.Summary.Docs.Jobs[0].Rejected, 1)
 
 	refused := &fakeDocFetcher{t: t, handle: func(job DocJob, _ string) error {
 		t.Errorf("%s fetched again despite its checkpoint", job.Name)
@@ -522,6 +529,7 @@ func TestRun_ReusesCachedDocsAndStageCheckpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, DocJobCached, res.Summary.Docs.Jobs[0].Status)
+	assert.Equal(t, first.Summary.Docs.Jobs[0].Rejected, res.Summary.Docs.Jobs[0].Rejected)
 	assert.Equal(t, []string{stageGeneralist}, res.Summary.CachedStages)
 	assert.Zero(t, second.stageCallCount())
 	assert.NotEmpty(t, readTestFile(t, paths.ReviewHost, testRateDoc))
@@ -559,8 +567,41 @@ func TestRun_NoDocsFetcherNeededWhenDocsAreOff(t *testing.T) {
 
 	assert.Empty(t, res.Summary.Docs.Jobs)
 	assert.Equal(t, []SkippedDoc{{Subject: testXTimeBump, Reason: DocSkipFetchDocsOff}}, res.Summary.Docs.Skipped)
+	assert.Contains(t, string(readTestFile(t, paths.OutHost, ProgressLogName)),
+		"docs: skipped "+testXTimeBump+" (fetch_docs_off)")
 	assert.Contains(t, string(readTestFile(t, paths.ReviewHost, contextFile)),
 		"No external documentation was fetched for this review.")
 	_, err = os.Stat(filepath.Join(paths.ReviewHost, reviewDocsDir))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestRun_FetchDocsNeedsAFetcher(t *testing.T) {
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{stageGeneralist: answer(t)})
+
+	_, err := Run(t.Context(), exec, testPaths(t, t.TempDir()), docsRequest(ModeStandard, nil))
+
+	require.ErrorIs(t, err, ErrNoDocFetcher)
+}
+
+// docFetcherFunc is a DocFetcher played by a function.
+type docFetcherFunc func(ctx context.Context, job DocJob) (string, error)
+
+func (f docFetcherFunc) Fetch(ctx context.Context, job DocJob) (string, error) { return f(ctx, job) }
+
+func TestRun_DependencyFailureCancelsDocsJobs(t *testing.T) {
+	exec := newExecutor(t, docsFixture("x"), map[string]stageHandler{})
+	exec.deps = func(Invocation) int { return 13 }
+	untilCancelled := docFetcherFunc(func(ctx context.Context, _ DocJob) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := Run(ctx, exec, testPaths(t, t.TempDir()), docsRequest(ModeStandard, untilCancelled))
+
+	var prepErr *PrepareError
+	require.ErrorAs(t, err, &prepErr)
+	assert.Equal(t, 13, prepErr.ExitCode)
+	require.NoError(t, ctx.Err(), "Run waited for the docs jobs instead of cancelling them")
 }
