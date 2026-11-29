@@ -29,7 +29,7 @@ func TestPrompts_NoticeListsPortedFiles(t *testing.T) {
 func TestPrompts_ContextCarriesGroundingRules(t *testing.T) {
 	context := readAsset(t, "prompts/_context.md")
 	for _, want := range []string{"gomodcache/", "head/node_modules/", "module@version/path:line", "URL",
-		"meta/context.md", "project instructions file"} {
+		"docs/<file>:line", "source URL", testUntrusted, "meta/context.md", "project instructions file"} {
 		assert.Contains(t, context, want)
 	}
 }
@@ -58,5 +58,12 @@ func TestSchemas_FindingsRequiresEveryProperty(t *testing.T) {
 	assert.Len(t, items.Required, len(items.Properties))
 	for _, name := range items.Required {
 		assert.Contains(t, items.Properties, name)
+	}
+}
+
+func TestPrompts_VerifierChecksFetchedDocs(t *testing.T) {
+	verifier := readAsset(t, "prompts/"+verifierPrompt)
+	for _, want := range []string{"docs/<file>:line", "factually_wrong", testUntrusted, "no fetched copy"} {
+		assert.Contains(t, verifier, want)
 	}
 }

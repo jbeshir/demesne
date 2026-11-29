@@ -167,7 +167,7 @@ func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, 
 	finders := planStages(req.Mode, tiers, req.Model, req.Design)
 	var run reviewRun
 	if req.Mode == ModeDeep {
-		run = runner.deepReview(ctx, finders, tiers, prep.References)
+		run = runner.deepReview(ctx, finders, tiers, newGroundingSources(prep.Prepared))
 	} else {
 		run = runner.finderReview(ctx, finders)
 	}

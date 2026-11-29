@@ -13,7 +13,7 @@ Flag an issue only when all of these hold:
 5. The author would likely fix it if they were made aware of it.
 6. It does not rely on unstated assumptions about the codebase or the author's intent.
 7. If you claim the change breaks another part of the codebase, you have identified the specific code that is provably affected — speculation is not enough.
-8. If you claim the change misuses something outside the repository, you have read its source (or a referenced document) and cite it as `_context.md` requires.
+8. If you claim the change misuses something outside the repository, you have read its source (or a referenced or fetched document under `docs/`) and cite it as `_context.md` requires.
 9. It is clearly not just an intentional change by the author.
 
 Ignore trivial style unless it obscures meaning or violates documented project standards: the project instructions file named in `meta/context.md`, if any, and written conventions in the repository (CLAUDE.md, AGENTS.md, CONTRIBUTING, style guides). For a violated written rule, quote the rule in `evidence`. Use one finding per distinct issue.

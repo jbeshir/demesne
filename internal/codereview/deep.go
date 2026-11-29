@@ -32,14 +32,14 @@ func (r stageRunner) finderReview(ctx context.Context, finders []stageSpec) revi
 // verifyBudget highest-ranked clusters (the rest are dropped as over
 // budget). Refuted clusters are dropped.
 func (r stageRunner) deepReview(
-	ctx context.Context, planned []stageSpec, tiers agents.ModelTiers, refs References,
+	ctx context.Context, planned []stageSpec, tiers agents.ModelTiers, g groundingSources,
 ) reviewRun {
 	fixed, router, lensOutcomes := r.find(ctx, planned, tiers.Cheap)
 	finders := slices.Concat(fixed, lensOutcomes)
 	stages := slices.Concat(fixed, []stageOutcome{router}, lensOutcomes)
 
 	cands, dropped := screenCandidates(finders, r.progress)
-	cands, uncited := screenCitations(r.review, cands, refs)
+	cands, uncited := screenCitations(r.review, cands, g)
 	dropped = append(dropped, uncited...)
 
 	clusters, clustering := r.clusterCandidates(ctx, cands, tiers.Cheap)
@@ -93,19 +93,20 @@ func (r stageRunner) clusterCandidates(
 
 // screenCitations drops candidates whose evidence cites only locations
 // that do not exist, and the integration lens's candidates that cite no
-// reference (file or URL) or dependency source for their external claim.
-func screenCitations(review *os.Root, cands []candidate, refs References) ([]candidate, []DroppedFinding) {
+// reference (file or URL), fetched document or dependency source for their
+// external claim.
+func screenCitations(review *os.Root, cands []candidate, g groundingSources) ([]candidate, []DroppedFinding) {
 	var kept []candidate
 	var dropped []DroppedFinding
 	for _, c := range cands {
-		cites := checkCitations(review, c.Evidence, refs.Files)
+		cites := checkCitations(review, c.Evidence, g)
 		switch {
 		case len(cites.Unresolved) > 0 && len(cites.Resolved) == 0:
 			dropped = append(dropped, droppedCandidate(c, dropUnresolvedCitation,
 				"cited locations do not exist: "+strings.Join(cites.Unresolved, ", ")))
-		case c.Stage == lensStagePrefix+lensIntegration && !cites.grounded(refs.URLs):
+		case c.Stage == lensStagePrefix+lensIntegration && !cites.grounded(g.urls):
 			dropped = append(dropped, droppedCandidate(c, dropUngrounded,
-				"cites no reference URL or file and no module@version/path:line"))
+				"cites no reference URL or file, fetched document or module@version/path:line"))
 		default:
 			kept = append(kept, c)
 		}

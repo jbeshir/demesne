@@ -11,6 +11,6 @@ Lenses:
 - `security` — handling of external input, authn/authz, user data, secrets, queries, file paths, URLs, HTML rendering.
 - `contract` — changes to functions/types/APIs/schemas/config used elsewhere, or multi-file changes that must agree.
 - `resources` — I/O, DB queries, loops over data, caches, subscriptions, allocation-heavy code.
-- `integration` — the change touches external dependencies or APIs (new or changed calls into libraries, frameworks, services or protocols), changes `go.mod`, `package.json` or a lockfile, or `meta/context.md` lists references the change must agree with.
+- `integration` — the change touches external dependencies or APIs (new or changed calls into libraries, frameworks, services or protocols), changes `go.mod`, `package.json` or a lockfile, or `meta/context.md` lists references the change must agree with or fetched documentation.
 
 Return the applicable lens ids and a one-sentence rationale. Docs-only or trivially mechanical changes may need none.

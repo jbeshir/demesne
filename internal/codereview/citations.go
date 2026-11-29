@@ -35,27 +35,59 @@ type citationReport struct {
 	// review directory).
 	Unresolved []string
 	// External are the resolved citations of code or documents outside the
-	// change's own code: dependency source (module cache or node_modules)
-	// and reference files.
+	// change's own code: dependency source (module cache or node_modules),
+	// reference files and fetched documents.
 	External []string
 	URLs     []string
 }
 
+// groundingSources are what evidence may cite, besides dependency source,
+// for a claim about external behaviour.
+type groundingSources struct {
+	// referenceFiles are the review's existing reference files
+	// (repo-relative).
+	referenceFiles []string
+	// docFiles are the placed fetched documents (review-relative,
+	// docs/<name>).
+	docFiles []string
+	// urls are the reference URLs and the fetched documents' recorded
+	// sources.
+	urls []string
+}
+
+// newGroundingSources collects p's reference files and URLs and its placed
+// fetched documents with their recorded sources.
+func newGroundingSources(p Prepared) groundingSources {
+	g := groundingSources{referenceFiles: p.References.Files, urls: slices.Clone(p.References.URLs)}
+	for _, job := range p.Docs.Jobs {
+		for _, f := range job.Files {
+			g.docFiles = append(g.docFiles, f.Path)
+			for _, u := range f.Sources {
+				if !slices.Contains(g.urls, u) {
+					g.urls = append(g.urls, u)
+				}
+			}
+		}
+	}
+	return g
+}
+
 // grounded reports whether the evidence cites a source for a claim about
-// external behaviour: a resolvable dependency or reference location, or one
-// of the review's referenceURLs. Any other URL comes from model memory
+// external behaviour: a resolvable dependency, reference or fetched-document
+// location, or one of urls (the review's reference URLs and the recorded
+// sources of its fetched documents). Any other URL comes from model memory
 // (stages have no web access), so it grounds nothing.
-func (c citationReport) grounded(referenceURLs []string) bool {
+func (c citationReport) grounded(urls []string) bool {
 	return len(c.External) > 0 || slices.ContainsFunc(c.URLs, func(u string) bool {
-		return slices.Contains(referenceURLs, u)
+		return slices.Contains(urls, u)
 	})
 }
 
-// checkCitations finds the URLs, dependency locations and repository
-// locations evidence cites, resolving locations through review (so a cited
-// path cannot leave the review directory). referenceFiles are the
-// review's existing reference files; citing one counts as external.
-func checkCitations(review *os.Root, evidence string, referenceFiles []string) citationReport {
+// checkCitations finds the URLs, dependency locations and local locations
+// evidence cites, resolving locations through review (so a cited path
+// cannot leave the review directory). Citing one of g's reference files or
+// fetched documents counts as external.
+func checkCitations(review *os.Root, evidence string, g groundingSources) citationReport {
 	var report citationReport
 	for _, u := range citedURL.FindAllString(evidence, -1) {
 		report.URLs = append(report.URLs, strings.TrimRight(u, ".,;:!?"))
@@ -70,10 +102,8 @@ func checkCitations(review *os.Root, evidence string, referenceFiles []string) c
 		if !looksLikeFile(m[1]) {
 			continue
 		}
-		file, repoPath, ok := resolveLocalCitation(m[1])
-		resolved := ok && lineRangeExists(review, file, m[2], m[3])
-		external := slices.Contains(referenceFiles, repoPath) || hasPathPrefix(repoPath, nodeModules)
-		report = report.add(m[0], resolved, external)
+		file, external, ok := resolveLocalCitation(m[1], g)
+		report = report.add(m[0], ok && lineRangeExists(review, file, m[2], m[3]), external)
 	}
 	return report
 }
@@ -99,10 +129,15 @@ func looksLikeFile(p string) bool {
 	return strings.Contains(p, "/") || strings.Contains(path.Base(p), ".")
 }
 
-// resolveLocalCitation maps a cited repository path to its review-directory
-// file: base/<p> is the base version, head/<p> or a bare <p> the head
-// version. It also returns the repo-relative path.
-func resolveLocalCitation(p string) (file, repoPath string, ok bool) {
+// resolveLocalCitation maps a cited path to its review-directory file. One
+// of g's fetched documents (docs/<name>) is itself; any other path is in
+// the repository: base/<p> is the base version, head/<p> or a bare <p> the
+// head version (so a repository's own docs/... resolves to head). external
+// reports a fetched document, a reference file or a node_modules path.
+func resolveLocalCitation(p string, g groundingSources) (file string, external, ok bool) {
+	if slices.Contains(g.docFiles, p) {
+		return p, true, true
+	}
 	tree, repoPath := headDir, p
 	for _, prefix := range []string{headDir, baseDir} {
 		if rest, found := strings.CutPrefix(p, prefix+"/"); found {
@@ -111,9 +146,10 @@ func resolveLocalCitation(p string) (file, repoPath string, ok bool) {
 		}
 	}
 	if !isRepoRelativePath(repoPath) {
-		return "", "", false
+		return "", false, false
 	}
-	return path.Join(tree, repoPath), repoPath, true
+	external = slices.Contains(g.referenceFiles, repoPath) || hasPathPrefix(repoPath, nodeModules)
+	return path.Join(tree, repoPath), external, true
 }
 
 // resolveDependencyCitation maps module@version/file to the review

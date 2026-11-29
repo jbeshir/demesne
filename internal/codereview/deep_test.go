@@ -27,6 +27,9 @@ const (
 	testCandA          = "g#1"
 	testCandB          = "g#2"
 	stageVerifyC1      = verifyStagePrefix + "c1"
+	testFetchedDoc     = "docs/docs-1-x.md"
+	testDocSourceURL   = "https://pkg.go.dev/golang.org/x/mod"
+	testUntrusted      = "untrusted"
 )
 
 // deepFixture has a seven-line sum.go and one module-cache file.
@@ -426,6 +429,8 @@ func citationRoot(t *testing.T) *os.Root {
 		"head/node_modules/@types/node/fs.d.ts":      "export {};\n",
 		"head/node_modules/@types/node/package.json": `{"version": "20.1.0"}`,
 		testEscapedModFile:                           "package toml\n\nfunc Decode() {}\n",
+		testFetchedDoc:                               "---\nsource: " + testDocSourceURL + "\n---\n\nParse rejects empty input.\n",
+		"head/docs/guide.md":                         "# Guide\nRun it.\n",
 	} {
 		writeTestFile(t, filepath.Join(dir, name), data)
 	}
@@ -438,7 +443,8 @@ func citationRoot(t *testing.T) *os.Root {
 func TestCheckCitations_ResolvesHeadBaseModcache(t *testing.T) {
 	report := checkCitations(citationRoot(t),
 		"`sum.go:4` (head/sum.go:3-5), base/sum.go:1, "+testModCite+", react@18.2.0/index.js:1, "+
-			"@types/node@20.1.0/fs.d.ts:1, docs/api.md:2 and https://go.dev/ref/spec.", []string{testRefFile})
+			"@types/node@20.1.0/fs.d.ts:1, docs/api.md:2 and https://go.dev/ref/spec.",
+		groundingSources{referenceFiles: []string{testRefFile}})
 	assert.ElementsMatch(t, []string{
 		"sum.go:4", "head/sum.go:3-5", "base/sum.go:1", testModCite, "react@18.2.0/index.js:1",
 		"@types/node@20.1.0/fs.d.ts:1", "docs/api.md:2",
@@ -452,7 +458,7 @@ func TestCheckCitations_ResolvesHeadBaseModcache(t *testing.T) {
 
 func TestCheckCitations_LineBeyondEOFUnresolved(t *testing.T) {
 	report := checkCitations(citationRoot(t), "sum.go:8, base/sum.go:2, sum.go:6-9, golang.org/x/mod@v0.41.0/modfile/rule.go:4, "+
-		"react@17.0.0/index.js:1, missing.go:1", nil)
+		"react@17.0.0/index.js:1, missing.go:1", groundingSources{})
 	assert.Empty(t, report.Resolved)
 	assert.Len(t, report.Unresolved, 6)
 	assert.False(t, report.grounded(nil))
@@ -460,13 +466,13 @@ func TestCheckCitations_LineBeyondEOFUnresolved(t *testing.T) {
 
 func TestCheckCitations_TraversalRejected(t *testing.T) {
 	report := checkCitations(citationRoot(t), "../../etc/passwd:1 and head/../../etc/passwd:1 and "+
-		"golang.org/x/mod@v0.41.0/../../../head/sum.go:1", nil)
+		"golang.org/x/mod@v0.41.0/../../../head/sum.go:1", groundingSources{})
 	assert.Empty(t, report.Resolved)
 	assert.Len(t, report.Unresolved, 3)
 }
 
 func TestCheckCitations_IgnoresProse(t *testing.T) {
-	report := checkCitations(citationRoot(t), "at step:2 the ratio is 3:1; see sum.go:4", nil)
+	report := checkCitations(citationRoot(t), "at step:2 the ratio is 3:1; see sum.go:4", groundingSources{})
 	assert.Equal(t, []string{"sum.go:4"}, report.Resolved)
 	assert.Empty(t, report.Unresolved)
 	assert.False(t, report.grounded(nil), "a repository citation does not ground an external claim")
@@ -527,8 +533,8 @@ func TestSchemas_VerdictReasonsMatch(t *testing.T) {
 
 func TestPrompts_LensIntegrationGrounding(t *testing.T) {
 	prompt := readAsset(t, "prompts/lens_integration.md")
-	for _, want := range []string{"no web access", "cannot be fetched", "gomodcache/", "head/node_modules/",
-		"module@version/path:line", "reference", "`integration`"} {
+	for _, want := range []string{"no web access", "cannot be fetched", "docs/", "source URL", testUntrusted,
+		"gomodcache/", "head/node_modules/", "module@version/path:line", "reference", "`integration`"} {
 		assert.Contains(t, prompt, want)
 	}
 	assert.Contains(t, readAsset(t, "prompts/"+routerPrompt), "references")
@@ -552,14 +558,14 @@ func TestCheckCitations_ResolvesEscapedModuleCachePaths(t *testing.T) {
 		"github.com/!burnt!sushi/toml@v1.3.2/decode.go:3",
 		"gomodcache/github.com/!burnt!sushi/toml@v1.3.2/decode.go:1-3",
 	} {
-		report := checkCitations(citationRoot(t), "see "+cite, nil)
+		report := checkCitations(citationRoot(t), "see "+cite, groundingSources{})
 		assert.Equal(t, []string{cite}, report.Resolved, cite)
 		assert.Equal(t, []string{cite}, report.External, cite)
 	}
 }
 
 func TestCitationReport_OnlyReferenceURLsGround(t *testing.T) {
-	report := checkCitations(citationRoot(t), "per "+testRefURL+" and https://pkg.go.dev/made/up", nil)
+	report := checkCitations(citationRoot(t), "per "+testRefURL+" and https://pkg.go.dev/made/up", groundingSources{})
 	assert.False(t, report.grounded(nil), "a URL from model memory grounds nothing")
 	assert.False(t, report.grounded([]string{"https://other.example/doc"}))
 	assert.True(t, report.grounded([]string{testRefURL}))
@@ -579,7 +585,7 @@ func TestScreenCitations_GroundingRuleFollowsTheIntegrationStage(t *testing.T) {
 		{ID: testCandidateID, Stage: stageGeneralist, candidateFinding: generalistOnIntegration},
 	}
 
-	kept, dropped := screenCitations(citationRoot(t), cands, References{URLs: []string{testRefURL}})
+	kept, dropped := screenCitations(citationRoot(t), cands, groundingSources{urls: []string{testRefURL}})
 	require.Len(t, dropped, 1)
 	assert.Equal(t, dropUngrounded, dropped[0].Reason)
 	require.Len(t, kept, 2)
@@ -617,4 +623,82 @@ func TestCapVerification_WithinBudgetUnchanged(t *testing.T) {
 	kept, over := capVerification(clusters)
 	assert.Equal(t, clusters, kept)
 	assert.Empty(t, over)
+}
+
+// fetchedDocSources has testFetchedDoc placed, recording testDocSourceURL.
+func fetchedDocSources() groundingSources {
+	return groundingSources{docFiles: []string{testFetchedDoc}, urls: []string{testDocSourceURL}}
+}
+
+func TestCheckCitations_ResolvesFetchedDocs(t *testing.T) {
+	report := checkCitations(citationRoot(t), "per "+testFetchedDoc+":3-5 and "+testFetchedDoc+":40",
+		fetchedDocSources())
+	assert.Equal(t, []string{testFetchedDoc + ":3-5"}, report.Resolved)
+	assert.Equal(t, []string{testFetchedDoc + ":3-5"}, report.External)
+	assert.Equal(t, []string{testFetchedDoc + ":40"}, report.Unresolved)
+	assert.True(t, report.grounded(nil))
+}
+
+func TestCheckCitations_UnplacedDocsPathResolvesToHead(t *testing.T) {
+	report := checkCitations(citationRoot(t), "see "+testFetchedDoc+":1", groundingSources{})
+	assert.Empty(t, report.Resolved, "a docs/ file that was not placed is looked up in head/")
+	assert.Equal(t, []string{testFetchedDoc + ":1"}, report.Unresolved)
+}
+
+func TestCheckCitations_RepoDocsStillResolveToHead(t *testing.T) {
+	report := checkCitations(citationRoot(t), "see docs/guide.md:2", fetchedDocSources())
+	assert.Equal(t, []string{"docs/guide.md:2"}, report.Resolved)
+	assert.Empty(t, report.External)
+	assert.False(t, report.grounded(nil))
+}
+
+func TestCheckCitations_DocsTraversalRejected(t *testing.T) {
+	report := checkCitations(citationRoot(t), "docs/../head/sum.go:1 and "+testFetchedDoc+"/../../x:1",
+		fetchedDocSources())
+	assert.Empty(t, report.Resolved)
+	assert.Len(t, report.Unresolved, 2)
+}
+
+func TestCitationReport_DocSourceURLsGround(t *testing.T) {
+	g := fetchedDocSources()
+	assert.True(t, checkCitations(citationRoot(t), "per "+testDocSourceURL, g).grounded(g.urls))
+	assert.False(t, checkCitations(citationRoot(t), "per https://pkg.go.dev/made/up", g).grounded(g.urls),
+		"a URL no fetched document records grounds nothing")
+}
+
+func TestScreenCitations_IntegrationLensKeepsDocCitations(t *testing.T) {
+	fromDoc := sampleCandidate()
+	fromDoc.Evidence = "sum.go:4 passes empty input, which " + testFetchedDoc + ":5 (" + testDocSourceURL +
+		") says Parse rejects"
+	fromMemory := fromDoc
+	fromMemory.Evidence = "sum.go:4 passes empty input, which https://pkg.go.dev/made/up says Parse rejects"
+	integration := lensStagePrefix + lensIntegration
+	cands := []candidate{
+		{ID: integration + "#1", Stage: integration, candidateFinding: fromDoc},
+		{ID: integration + "#2", Stage: integration, candidateFinding: fromMemory},
+	}
+
+	kept, dropped := screenCitations(citationRoot(t), cands, fetchedDocSources())
+	require.Len(t, kept, 1)
+	assert.Equal(t, integration+"#1", kept[0].ID)
+	require.Len(t, dropped, 1)
+	assert.Equal(t, dropUngrounded, dropped[0].Reason)
+}
+
+func TestNewGroundingSources_UnionsReferenceAndDocURLs(t *testing.T) {
+	g := newGroundingSources(Prepared{
+		References: References{Files: []string{testRefFile}, URLs: []string{testRefURL}},
+		Docs: DocsReport{Jobs: []DocJobRecord{
+			{Files: []DocFile{
+				{Path: testFetchedDoc, Sources: []string{testRefURL, testDocSourceURL}},
+				{Path: "docs/docs-1-x-2.md", Sources: []string{testDocSourceURL}},
+			}},
+			{Status: DocJobFailed},
+		}},
+	})
+	assert.Equal(t, groundingSources{
+		referenceFiles: []string{testRefFile},
+		docFiles:       []string{testFetchedDoc, "docs/docs-1-x-2.md"},
+		urls:           []string{testRefURL, testDocSourceURL},
+	}, g)
 }
