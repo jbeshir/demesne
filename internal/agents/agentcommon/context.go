@@ -102,7 +102,7 @@ func WriteFileGenNote(b *strings.Builder, mcpServers []agents.MCPServerInfo) {
 func WriteOrchestration(b *strings.Builder) {
 	b.WriteString("\n## Orchestrating child agents\n\n")
 	b.WriteString("You can spawn child sandboxes via the `demesne` MCP server " +
-		"(`sandbox_agent`, `sandbox_research`, `sandbox_script`, and " +
+		"(`sandbox_agent`, `sandbox_research`, `sandbox_script`, `code_review`, and " +
 		"`sandbox_create`/`sandbox_exec`/`sandbox_destroy`). Children inherit your " +
 		"`/in` and share your `/workspace`; each child's output is at " +
 		"`/out/child/<name>`, and completed siblings' outputs are mounted read-only " +
@@ -124,7 +124,9 @@ func WriteOrchestration(b *strings.Builder) {
 		"via `GOPROXY`; for npm/PyPI/conda set `egress: package-managers`.\n")
 	b.WriteString("- **Preserve a baseline for review.** If you copy a repo from " +
 		"`/in` into `/workspace` to edit it, copy it whole (including `.git`) so " +
-		"review phases can `git diff` your changes against the original.\n")
+		"review phases can `git diff` your changes against the original. To review " +
+		"a branch before committing, call `code_review` with the repo's `/workspace` " +
+		"path; findings land in `/out/child/<name>/findings.json`.\n")
 	b.WriteString("- **Plan and enforce the handoff.** Before implementing in phases, " +
 		"decide what each phase produces, where, and in what format (appropriate to " +
 		"your task) and follow that contract strictly across every phase. Do not " +

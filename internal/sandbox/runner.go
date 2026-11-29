@@ -41,6 +41,10 @@ const oneShotSandboxTTLSeconds = int(48 * 60 * 60)
 // Renew(48h) refreshes the window on every call.
 const persistentSandboxTTLSeconds = int(48 * 60 * 60)
 
+// ToolChildCodeReview is the in-sandbox counterpart of ToolSandboxCodeReview;
+// its runs record ToolSandboxCodeReview.
+const ToolChildCodeReview = "code_review"
+
 const (
 	metadataDemesneJob  = "demesne.job"
 	metadataDemesneTool = "demesne.tool"

@@ -11,13 +11,15 @@ Inside a `sandbox_agent` or `sandbox_research` sandbox, the following demesne to
 - `sandbox_script` — single-shot child shell command
 - `sandbox_agent` — child AI coding agent
 - `sandbox_research` — child research agent (open egress, no inputs)
+- `code_review` — review a git change in a repository under `/workspace` (see [Reviewing your own branch](#reviewing-your-own-branch-code_review))
 - `sandbox_create` — create a persistent child sandbox
 - `sandbox_exec` — run a command in a persistent child sandbox
 - `sandbox_destroy` — destroy a persistent child sandbox
+- `sandbox_status`, `sandbox_wait`, `sandbox_cancel` — job control for background children
 
 `sandbox_upload` and `sandbox_download` are not available to children.
 
-All of these except `sandbox_research` inherit the calling sandbox's read-only `/in` (including completed siblings at `/in/previous-jobs/`) and the shared `/workspace`, and write to `/out/child/<name>`. In particular an in-sandbox `sandbox_script` shares `/workspace` — it is not a fresh, isolated shell. None of these child tools take `files`/`directories` host-mount parameters; those exist only on the host-invoked tools, because only the host may mount host paths. `sandbox_research` is the exception: it runs isolated, with no `/in` mounts and a fresh private `/workspace`.
+All of the spawning tools except `sandbox_research` inherit the calling sandbox's read-only `/in` (including completed siblings at `/in/previous-jobs/`) and the shared `/workspace`, and write to `/out/child/<name>`. In particular an in-sandbox `sandbox_script` shares `/workspace` — it is not a fresh, isolated shell. None of these child tools take `files`/`directories` host-mount parameters; those exist only on the host-invoked tools, because only the host may mount host paths. `sandbox_research` is the exception: it runs isolated, with no `/in` mounts and a fresh private `/workspace`.
 
 ## The `name` parameter
 
@@ -123,6 +125,43 @@ The judge runs as a sibling of the worker. Because it spawns after the worker co
 ```
 
 The `output_path` and `success_criteria` params render as a `## Definition of done` block prepended to the task in the judge's context file.
+
+## Reviewing your own branch (`code_review`)
+
+`code_review` runs the [`sandbox_code_review`](tools/sandbox_code_review.md) engine on a repository in the shared `/workspace`, so an orchestrating agent can review its branch before committing. It takes the same parameters as the host tool, except that `path` replaces `repo` and `name` is required:
+
+| Name | Required | Description |
+|------|----------|-------------|
+| `name` | yes | Child name, as for every spawning tool. |
+| `path` | yes | Absolute path of the repository directory under `/workspace`, e.g. `/workspace/repo`. |
+| `base`, `head`, `mode`, `model`, `instructions`, `design`, `references`, `background` | no | As for [`sandbox_code_review`](tools/sandbox_code_review.md#parameters). |
+
+Path rules:
+
+- `path` must be absolute and, once cleaned, `/workspace` or below it. `..` that leaves `/workspace` is rejected, as are `/in` paths: copy an input repository into `/workspace` first, including `.git`.
+- It must be a directory. Symlinks are resolved inside the workspace only: one pointing outside `/workspace` (absolute targets included) is rejected.
+- The request (name format, path, mode, revisions, instructions path, references) is validated before anything runs, so a bad request is a tool error even with `background: true`.
+
+The review runs in a child sandbox that shares your `/workspace` (it reads the repository in place and keeps its review directory under `/workspace/.demesne/<job-id>/review`) and inherits your read-only `/in`. It has no demesne tools, and its egress is always `package-managers`. Its outputs (`findings.json`, `review.json`, `REVIEW.md`, `prepare.json`, `progress.log`, `stages/`, `results.json` with `tool: "sandbox_code_review"`) land at `/out/child/<name>`, and it appears to later siblings under `/in/previous-jobs/<name>`.
+
+The blocking result is plain text:
+
+```
+name: self-review
+exit_code: 0
+output_dir: ...
+mode: quick
+base_sha: <sha>
+head_sha: <sha>
+findings: 2
+failed_stages: design        (only when a stage failed)
+cost_usd: 0.0412
+total_usage_usd: 0.0412
+---
+<REVIEW.md, cut to its first 32 KiB>
+```
+
+With `background: true` it returns `name`, `job_id` and `status: running`. When your own run is a background job, the review job is registered under it, so cancelling your job (or an ancestor) cancels the review too; `sandbox_wait` returns the finding count followed by `REVIEW.md`.
 
 ## Recommended artefact layout
 

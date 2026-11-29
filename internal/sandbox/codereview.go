@@ -104,15 +104,8 @@ func (r *Runner) startCodeReviewJob(spec codeReviewSpec, parent JobID, notify Te
 // never used: a repository input plus open egress is the exfiltration
 // shape demesne keeps off its surface.
 func (r *Runner) hostCodeReviewSpec(req CodeReviewRequest) (codeReviewSpec, error) {
-	mode, err := codereview.ParseMode(string(req.Mode))
+	review, err := reviewRequest(req)
 	if err != nil {
-		return codeReviewSpec{}, err
-	}
-	review := codereview.Request{
-		Mode: mode, Base: req.Base, Head: req.Head, Instructions: req.Instructions, Design: req.Design,
-		References: req.References,
-	}
-	if err := review.Validate(); err != nil {
 		return codeReviewSpec{}, err
 	}
 	resolved, err := ValidateMountPath(req.Repo, r.cfg.AllowedPaths)
@@ -137,6 +130,24 @@ func (r *Runner) hostCodeReviewSpec(req CodeReviewRequest) (codeReviewSpec, erro
 		repoIdentity: resolved,
 		review:       review,
 	}, nil
+}
+
+// reviewRequest is the engine request for every field of req except Repo:
+// the mode normalised, and the revisions, instructions path and
+// references validated.
+func reviewRequest(req CodeReviewRequest) (codereview.Request, error) {
+	mode, err := codereview.ParseMode(string(req.Mode))
+	if err != nil {
+		return codereview.Request{}, err
+	}
+	review := codereview.Request{
+		Mode: mode, Base: req.Base, Head: req.Head, Instructions: req.Instructions, Design: req.Design,
+		References: req.References,
+	}
+	if err := review.Validate(); err != nil {
+		return codereview.Request{}, err
+	}
+	return review, nil
 }
 
 // runCodeReview launches the review sandbox (no MCP servers, no context

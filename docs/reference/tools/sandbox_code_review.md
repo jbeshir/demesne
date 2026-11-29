@@ -96,6 +96,10 @@ Stage working directories are sandbox-local (`/tmp/demesne-review-stages/<stage>
 
 With `background: true` the call returns `{job_id, status: "running"}`. `sandbox_status` reports live cost and, with `include_stdout_tail: true`, the tail of `progress.log`. `sandbox_wait` returns a `result_text` with the finding count followed by `REVIEW.md`; the full findings are in `<output_path>/findings.json`. Request validation (repository path, mode, revisions, instructions path, references) happens before the job starts, so a bad request is a tool error even in background mode.
 
+## From inside a sandbox
+
+An agent running in a `sandbox_agent` or `sandbox_research` sandbox reviews its own branch with the child tool `code_review`. It takes `name` and a `path` under `/workspace` instead of `repo`, plus the same other parameters, and runs this engine in a child sandbox that shares the caller's `/workspace`, with outputs at `/out/child/<name>` and a plain-text result. See [Nested sandboxes](../nested-sandboxes.md#reviewing-your-own-branch-code_review).
+
 ## Annotations
 
 | Hint | Value | Rationale |
