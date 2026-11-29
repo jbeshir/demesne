@@ -66,6 +66,26 @@ The agent run is one-shot. The sandbox is destroyed once the
 provider's CLI exits; the `output_dir`, `workspace_dir`, generated
 context file, and `usage.json` remain on the host.
 
+## Code review sandboxes
+
+`sandbox_code_review` uses the same sidecar, vendor proxy and fake
+per-sandbox token as an agent run, but runs no long-lived agent: the
+host runs each review stage as a one-shot, schema-constrained CLI call
+in the one review sandbox. The repository is a read-only input at
+`/in/<basename>`, so the sandbox gets `package-managers` egress (for
+dependency installs) and never `open`: a repository input plus open
+egress is exactly the exfiltration shape demesne keeps off its surface.
+Reviewers are read-only and web-less. claude-code stages get only
+`Read`/`Grep`/`Glob` and no MCP servers (an empty
+`--strict-mcp-config`); codex stages run in its `read-only` sandbox
+with web search disabled. Dependency install scripts are disabled
+(`--ignore-scripts`), git runs with hooks, fsmonitor and external diff
+drivers off, and the host parses every stage's output itself through
+`os.Root`, so a path a model cites cannot escape the review
+directory. Repository content, including any `CLAUDE.md` in it, is
+untrusted data to the reviewers, except the rules in the file the caller
+names in `instructions`.
+
 ## Host MCP tools
 
 When host MCP servers are configured, the agent also reaches them

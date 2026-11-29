@@ -18,7 +18,6 @@ import (
 
 	"github.com/jbeshir/demesne/internal/agents"
 	"github.com/jbeshir/demesne/internal/mcpproxy"
-	"github.com/jbeshir/demesne/internal/proxies"
 	proxygo "github.com/jbeshir/demesne/internal/proxies/goproxy"
 	proxymcp "github.com/jbeshir/demesne/internal/proxies/mcp"
 	proxyopenai "github.com/jbeshir/demesne/internal/proxies/openai"
@@ -126,23 +125,12 @@ func (r *Runner) Agent(ctx context.Context, req AgentRequest) (AgentResult, erro
 // It does the full create→start sidecar→exec→teardown cycle and reads
 // the proxy's usage snapshot back off disk.
 func (r *Runner) runAgent(ctx context.Context, spec internalAgentSpec) (AgentResult, error) {
+	if strings.TrimSpace(spec.prompt) == "" {
+		return AgentResult{}, errors.New("prompt is required")
+	}
 	prep, err := r.prepareAgent(ctx, spec)
 	if err != nil {
 		return AgentResult{}, err
-	}
-
-	sidecarImage, err := sidecar.EnsureImage(ctx)
-	if err != nil {
-		return AgentResult{}, fmt.Errorf("build sidecar image: %w", err)
-	}
-
-	// Per-sandbox fake credential. The agent never sees the real
-	// upstream OAuth token; the vendor proxy validates this
-	// value on every inbound request and substitutes the real token
-	// before forwarding.
-	agentToken, err := generateAgentToken()
-	if err != nil {
-		return AgentResult{}, fmt.Errorf("generate agent token: %w", err)
 	}
 
 	layout, err := r.buildLayout(spec)
@@ -170,95 +158,59 @@ func (r *Runner) runAgent(ctx context.Context, spec internalAgentSpec) (AgentRes
 	defer r.registry.Deregister(layout.jobID)
 
 	wiring := r.buildMCPWiring(layout.jobID)
+	if err := writeAgentContext(spec, prep, layout, wiring.agentServers); err != nil {
+		return AgentResult{}, err
+	}
 
-	sb, err := r.createSandbox(ctx, spec, prep, layout, wiring.agentServers)
+	sb, release, err := r.launchAgentSandbox(ctx, spec, prep, layout, wiring)
 	if err != nil {
 		return AgentResult{}, err
 	}
-	recordChildSibling(spec, layout)
-	defer killSandbox(ctx, sb)
+	defer release()
 
-	proxyCfg := r.buildProxyConfig(prep.agent, agentToken, layout.resultsHost, prep.codexTokens)
-	if len(wiring.sidecarUpstreams) > 0 {
-		proxyCfg.MCP = &sidecar.MCPTunnelConfig{
-			Upstreams:  wiring.sidecarUpstreams,
-			SocketHost: r.cfg.MCPSocketPath,
-		}
-	}
-	if _, err := sidecar.Start(ctx, sb.ID(), sidecarImage, proxyCfg); err != nil {
-		return AgentResult{}, fmt.Errorf("start sidecar: %w", err)
-	}
-	defer func() {
-		// sidecar.Remove is idempotent by deterministic name and retries
-		// on transient docker errors. It MUST run before killSandbox (LIFO):
-		// our sidecar shares the egress container's network/PID namespace,
-		// so podman refuses to remove the egress while ours still exists,
-		// leaking both containers. See internal/sidecar/runtime.go.
-		if err := sidecar.Remove(context.WithoutCancel(ctx), sb.ID()); err != nil {
-			log.Printf("%s: sidecar cleanup failed: %v", spec.tool, err)
-		}
-	}()
-
-	ctxName := prep.agent.ContextFileName()
-	// Each agent runs from a private subdirectory of the (possibly
-	// shared) /workspace so the context-file symlink and working tree
-	// never collide between siblings. OpenSandbox validates Cwd exists
-	// before running, so we can't point Cwd at a not-yet-created dir —
-	// instead run from /workspace and mkdir+cd into the private subdir
-	// inside the command. The context file lives in the read-only
-	// config-dir mount; symlinking it into cwd is how the CLI finds it.
-	sub := agentCwdSubdir(layout.jobID)
-	// Redirect the agent's stdout to /out/<transcript> and stderr to
-	// /out/<stderr> inside the sandbox. /out is a host bind-mount, so the
-	// structured transcript streams to the host live (partial output
-	// survives an interrupted run) without any SDK streaming handlers.
-	setup := fmt.Sprintf("mkdir -p %s && cd %s && ln -sf %s/%s ./%s",
-		sub, sub, agents.AgentConfigDir, ctxName, ctxName)
-	command := fmt.Sprintf("%s && { %s > /out/%s 2> /out/%s; rc=$?; %s; exit $rc; }",
-		setup, shellQuote(prep.agent.Command(spec.prompt, prep.model)),
-		agentTranscriptBasename, agentStderrBasename, prep.agent.PostRunCapture())
-
-	exec, err := sb.RunCommandWithOpts(ctx, opensandbox.RunCommandRequest{
-		Command: command,
-		Cwd:     mountWorkspace,
-		Envs:    prep.agent.EnvVars(agentToken, prep.model),
-		// Timeout is in milliseconds per SDK api/execd/gen.go; sibling
-		// SandboxCreateOptions.TimeoutSeconds is seconds (units differ).
-		Timeout: commandTimeout.Milliseconds(),
-	}, nil)
+	exitCode, err := sb.run(ctx, agentCommand(prep, layout.jobID, spec.prompt))
 	if err != nil {
 		return AgentResult{}, fmt.Errorf("run agent: %w", err)
 	}
 
-	return finishAgentRun(exec.ExitCode, prep, layout, spec.tool), nil
+	return finishAgentRun(exitCode, prep, layout, spec.tool), nil
 }
 
-// recordChildSibling records the child sibling after a successful sandbox
-// create. Extracted from runAgent to reduce its cyclomatic complexity.
-func recordChildSibling(spec internalAgentSpec, layout sandboxLayout) {
-	// Record this child as a sibling only after a successful create, so a
-	// failed spawn never poisons later siblings' /in/previous-jobs mounts.
-	if spec.child != nil {
-		spec.child.parent.recordSibling(spec.child.name, layout.outHost)
-	}
+// agentCommand is the shell command that runs the agent CLI. Each agent
+// runs from a private subdirectory of the (possibly shared) /workspace so
+// the context-file symlink and working tree never collide between
+// siblings. OpenSandbox validates Cwd exists before running, so we can't
+// point Cwd at a not-yet-created dir — instead the command runs from
+// /workspace and mkdir+cds into the private subdir. The context file
+// lives in the read-only config-dir mount; symlinking it into cwd is how
+// the CLI finds it. The agent's stdout goes to /out/<transcript> and
+// stderr to /out/<stderr>: /out is a host bind-mount, so the structured
+// transcript streams to the host live (partial output survives an
+// interrupted run) without any SDK streaming handlers.
+func agentCommand(prep agentPrep, jobID JobID, prompt string) string {
+	ctxName := prep.agent.ContextFileName()
+	sub := agentCwdSubdir(jobID)
+	setup := fmt.Sprintf("mkdir -p %s && cd %s && ln -sf %s/%s ./%s",
+		sub, sub, agents.AgentConfigDir, ctxName, ctxName)
+	return fmt.Sprintf("%s && { %s > /out/%s 2> /out/%s; rc=$?; %s; exit $rc; }",
+		setup, shellQuote(prep.agent.Command(prompt, prep.model)),
+		agentTranscriptBasename, agentStderrBasename, prep.agent.PostRunCapture())
 }
 
-// finishAgentRun reads the usage snapshot and transcript from disk, copies
-// usage into /out, distills attribution records (anthropic-only), rolls up
-// results.json, and builds the AgentResult.
-// Extracted from runAgent to keep its cyclomatic complexity in bounds.
+// finishAgentRun reads the transcript from disk, distills attribution
+// records (anthropic-only), collects the run's usage, and builds the
+// AgentResult. exitCodePtr is nil when the sandbox reported no exit code,
+// which counts as success.
 func finishAgentRun(exitCodePtr *int, prep agentPrep, layout sandboxLayout, tool string) AgentResult {
 	exitCode := 0
 	if exitCodePtr != nil {
 		exitCode = *exitCodePtr
 	}
 	stdout := tailStdout(prep.agent.ResultText(readAgentTranscript(layout.outHost)))
-	usage := readUsageSnapshot(layout.resultsHost)
-	copyUsageToOut(layout.resultsHost, layout.outHost)
 	if prep.agent.ProxyVendor() == agents.ProxyAnthropic {
 		distillAttribution(layout.workspaceHost, layout.jobID, layout.outHost)
 	}
-	total, perModel := writeResults(layout, tool, exitCode, usage.CostUSD)
+	usage := collectRunUsage(layout, tool, exitCode)
 	return AgentResult{
 		JobID:          layout.jobID,
 		OutputPath:     layout.outHost,
@@ -266,10 +218,10 @@ func finishAgentRun(exitCodePtr *int, prep agentPrep, layout sandboxLayout, tool
 		Stdout:         stdout,
 		ExitCode:       exitCode,
 		CostUSD:        usage.CostUSD,
-		TotalUsageUSD:  total,
+		TotalUsageUSD:  usage.TotalUsageUSD,
 		Stderr:         tailStderr(readAgentStderr(layout.outHost)),
-		PerModelTokens: perModel,
-		UsageSummary:   buildUsageSummary(perModel, layout.outHost),
+		PerModelTokens: usage.PerModelTokens,
+		UsageSummary:   usage.UsageSummary,
 	}
 }
 
@@ -491,14 +443,11 @@ func (r *Runner) resolveAgentModel(rawModel string) (agents.Agent, agents.ModelN
 	return agent, model, nil
 }
 
-// prepareAgent validates the request, looks up the provider, resolves
+// prepareAgent looks up the provider, resolves
 // the model, describes inputs, refreshes+persists the Codex auth file
 // for codex runs, and ensures the provider's image is built. No
 // sandbox-runtime calls happen here.
 func (r *Runner) prepareAgent(ctx context.Context, spec internalAgentSpec) (agentPrep, error) {
-	if strings.TrimSpace(spec.prompt) == "" {
-		return agentPrep{}, errors.New("prompt is required")
-	}
 	agent, model, err := r.resolveAgentModel(spec.model)
 	if err != nil {
 		return agentPrep{}, err
@@ -712,21 +661,13 @@ func mkLayoutDirs(dirs ...string) error {
 	return nil
 }
 
-// createSandbox writes the generated context file + agent config into
-// the run's config dir and creates the sandbox from the layout's
-// mounts.
-func (r *Runner) createSandbox(
-	ctx context.Context,
-	spec internalAgentSpec,
-	prep agentPrep,
-	layout sandboxLayout,
-	mcpServers []agents.MCPServerInfo,
-) (*opensandbox.Sandbox, error) {
-	policy, err := BuildNetworkPolicy(spec.egress, proxies.EgressHostStrings())
-	if err != nil {
-		return nil, err
-	}
-	ctxName := prep.agent.ContextFileName()
+// writeAgentContext writes the generated context file (e.g. CLAUDE.md)
+// into the run's config dir, from which the agent's cwd symlinks it.
+// Only agent runs have a context file; one-shot review stages carry
+// their instructions in their prompts.
+func writeAgentContext(
+	spec internalAgentSpec, prep agentPrep, layout sandboxLayout, mcpServers []agents.MCPServerInfo,
+) error {
 	body := prep.agent.GenerateContext(agents.ContextParams{
 		Preamble:     spec.preamble,
 		Prompt:       spec.prompt,
@@ -740,22 +681,11 @@ func (r *Runner) createSandbox(
 			SuccessCriteria: spec.successCriteria,
 		},
 	})
-	contextHost := filepath.Join(layout.configDir, ctxName)
+	contextHost := filepath.Join(layout.configDir, prep.agent.ContextFileName())
 	if err := os.WriteFile(contextHost, []byte(body), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", contextHost, err)
+		return fmt.Errorf("write %s: %w", contextHost, err)
 	}
-	if err := prep.agent.WriteAgentConfig(layout.configDir, agents.AgentConfig{MCPServers: mcpServers}); err != nil {
-		return nil, fmt.Errorf("write agent config: %w", err)
-	}
-
-	prevVols := previousJobVolumes(layout.previousJobs)
-	agentVols := agentVolumes(layout)
-	mounts := make([]opensandbox.Volume, 0, len(layout.inputVolumes)+len(prevVols)+len(agentVols))
-	mounts = append(mounts, layout.inputVolumes...)
-	mounts = append(mounts, prevVols...)
-	mounts = append(mounts, agentVols...)
-
-	return r.launchSandbox(ctx, prep.tag, mounts, policy, oneShotSandboxTTLSeconds, layout.jobID, spec.tool)
+	return nil
 }
 
 // agentVolumes is the set of mounts specific to an agent run: the
@@ -763,7 +693,7 @@ func (r *Runner) createSandbox(
 // agents.AgentConfigDir, the writable /workspace, and the writable
 // /out. The sidecar-results dir is mounted only into the sidecar (see
 // sidecar.Start), not into the agent. Inherited /in inputs are
-// prepended by createSandbox.
+// prepended by agentSandboxMounts.
 func agentVolumes(l sandboxLayout) []opensandbox.Volume {
 	return []opensandbox.Volume{
 		{

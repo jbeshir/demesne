@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/jbeshir/demesne/internal/codereview"
 )
 
 // jobTTL is how long a terminal job remains in the in-memory registry
@@ -202,6 +204,8 @@ func stdoutBasenameForTool(tool string) string {
 	switch tool {
 	case ToolSandboxAgent, ToolSandboxResearch:
 		return agentTranscriptBasename
+	case ToolSandboxCodeReview:
+		return codereview.ProgressLogName
 	default:
 		return "stdout.log"
 	}

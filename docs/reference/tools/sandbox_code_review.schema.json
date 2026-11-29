@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jbeshir/demesne/docs/reference/tools/sandbox_code_review.schema.json",
+  "title": "sandbox_code_review input",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "description": "Host directory of the git repository to review, mounted read-only. Must be absolute and inside one of the configured mount roots (DEMESNE_ALLOWED_PATHS)."
+    },
+    "base": {
+      "type": "string",
+      "description": "Base revision. Defaults to the merge-base of head with the default branch (origin/HEAD, else main, else master); required when none resolves."
+    },
+    "head": {
+      "type": "string",
+      "description": "Head revision. Defaults to HEAD."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["quick", "standard"],
+      "default": "standard",
+      "description": "Review depth: 'quick' (one cheap-tier generalist finder) or 'standard' (strong-tier generalist plus the advisory design finder)."
+    },
+    "model": {
+      "type": "string",
+      "description": "Selects the provider and overrides the generalist finder's model. claude-code uses 'fable', 'opus', 'sonnet', or 'haiku'; codex uses 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', or 'gpt-5.5'. Defaults to the first enabled provider with configured credentials in Codex-first order, with the mode's tier. The live MCP input schema constrains this to the union of enabled providers with configured credentials."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "Optional repo-relative path to review rules (e.g. CLAUDE.md) that finders treat as the project's standards."
+    },
+    "design": {
+      "type": "boolean",
+      "default": true,
+      "description": "Run the advisory design finder (standard mode)."
+    },
+    "background": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, returns immediately with {job_id, status:\"running\"} instead of blocking; poll with sandbox_status / sandbox_wait, cancel with sandbox_cancel."
+    }
+  },
+  "required": ["repo"],
+  "additionalProperties": false
+}

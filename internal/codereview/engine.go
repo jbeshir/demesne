@@ -46,6 +46,11 @@ type Paths struct {
 	OutHost       string
 	// CacheHost is the host directory holding stage checkpoints across runs.
 	CacheHost string
+	// StageWorkSandbox is the in-sandbox directory holding each stage's
+	// working directory. It must be sandbox-local rather than under a shared
+	// mount, so the stage CLI loads no CLAUDE.md or AGENTS.md from its
+	// ancestors.
+	StageWorkSandbox string
 	// RepoSandbox is the repository's in-sandbox path.
 	RepoSandbox string
 	// RepoIdentity names the repository stably across runs (its resolved

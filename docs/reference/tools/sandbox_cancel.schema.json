@@ -6,7 +6,7 @@
   "properties": {
     "job_id": {
       "type": "string",
-      "description": "Job ID returned by a background sandbox_script, sandbox_agent, or sandbox_research call."
+      "description": "Job ID returned by a background sandbox_script, sandbox_agent, sandbox_research, or sandbox_code_review call."
     }
   },
   "required": ["job_id"],

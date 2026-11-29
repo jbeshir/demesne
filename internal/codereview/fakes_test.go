@@ -189,9 +189,10 @@ func testPaths(t *testing.T, cache string) Paths {
 	return Paths{
 		ReviewSandbox: review, ReviewHost: review,
 		OutSandbox: out, OutHost: out,
-		CacheHost:    cache,
-		RepoSandbox:  testRepoSandbox,
-		RepoIdentity: "/host/repo",
+		CacheHost:        cache,
+		StageWorkSandbox: filepath.Join(t.TempDir(), "stages"),
+		RepoSandbox:      testRepoSandbox,
+		RepoIdentity:     "/host/repo",
 	}
 }
 

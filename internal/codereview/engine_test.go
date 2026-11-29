@@ -88,7 +88,7 @@ func TestRun_StagePromptNamesReviewFiles(t *testing.T) {
 	for _, file := range []string{"/prompts/_context.md", "/meta/context.md", "/prompts/finder_generalist.md"} {
 		assert.Contains(t, prompt, paths.ReviewSandbox+file)
 	}
-	assert.Equal(t, paths.ReviewSandbox+"/stages/generalist", exec.stageCalls[0].Dir)
+	assert.Equal(t, paths.StageWorkSandbox+"/generalist", exec.stageCalls[0].Dir)
 	assert.Equal(t, paths.OutSandbox+"/stages/generalist/transcript.jsonl", exec.stageCalls[0].Stdout)
 }
 

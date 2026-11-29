@@ -1,6 +1,6 @@
 # Tool reference
 
-Demesne exposes eleven MCP tools over its stdio JSON-RPC interface. Four categories cover the full lifecycle: a single-shot script runner, a persistent-sandbox lifecycle group (create / exec / upload / download / destroy), two AI agent runners, and three async/job-control tools for background runs. Each tool page documents its parameters (sourced from the Go registration in `internal/server/server.go`), MCP annotations, a sample JSON-RPC request/result, and an error table grounded in `internal/sandbox/`.
+Demesne exposes twelve MCP tools over its stdio JSON-RPC interface. Five categories cover the full lifecycle: a single-shot script runner, a persistent-sandbox lifecycle group (create / exec / upload / download / destroy), two AI agent runners, a code reviewer, and three async/job-control tools for background runs. Each tool page documents its parameters (sourced from the Go registration in `internal/server/server.go`), MCP annotations, a sample JSON-RPC request/result, and an error table grounded in `internal/sandbox/`.
 
 | Tool | Summary | Category |
 |------|---------|----------|
@@ -12,13 +12,14 @@ Demesne exposes eleven MCP tools over its stdio JSON-RPC interface. Four categor
 | [`sandbox_destroy`](sandbox_destroy.md) | Destroy an existing sandbox. | persistent |
 | [`sandbox_agent`](sandbox_agent.md) | Run an AI agent inside a fresh sandbox against the caller's prompt. | agent |
 | [`sandbox_research`](sandbox_research.md) | Run a long-running research agent in a fresh sandbox with unrestricted outbound internet access. | agent |
+| [`sandbox_code_review`](sandbox_code_review.md) | Review a git change in a host repository and return ranked, structured findings. | review |
 | [`sandbox_status`](sandbox_status.md) | Get the current status of a background sandbox job. | async/job-control |
 | [`sandbox_wait`](sandbox_wait.md) | Block until a background sandbox job reaches a terminal state or the timeout elapses. | async/job-control |
 | [`sandbox_cancel`](sandbox_cancel.md) | Cancel a background sandbox job and its entire descendant subtree. | async/job-control |
 
 ## Background jobs
 
-Pass `background: true` on `sandbox_script`, `sandbox_agent`, or `sandbox_research` to start a run without blocking the MCP tool-call. The tool returns immediately with `{job_id, status: "running"}`. Use the following tools to manage the job:
+Pass `background: true` on `sandbox_script`, `sandbox_agent`, `sandbox_research`, or `sandbox_code_review` to start a run without blocking the MCP tool-call. The tool returns immediately with `{job_id, status: "running"}`. Use the following tools to manage the job:
 
 - **`sandbox_status`** — non-blocking snapshot: current status, elapsed time, and cost/exit-code once terminal. Pass `include_stdout_tail: true` to include a bounded stdout tail.
 - **`sandbox_wait`** — blocking wait: waits up to `timeout_seconds` (default 1800, hard-capped at 172800) for the job to reach a terminal state. Returns the final result or `{status: "running", message: "still running; call sandbox_wait again"}` on timeout.

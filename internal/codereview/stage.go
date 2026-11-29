@@ -166,7 +166,7 @@ func (r stageRunner) execute(ctx context.Context, spec stageSpec) (json.RawMessa
 		SchemaPath: path.Join(r.paths.ReviewSandbox, schemasDir, spec.Schema),
 	})
 	code, err := r.exec.Run(ctx, Invocation{
-		Dir:    path.Join(r.paths.ReviewSandbox, stagesDir, spec.ID),
+		Dir:    path.Join(r.paths.StageWorkSandbox, spec.ID),
 		Argv:   argv,
 		Stdout: path.Join(r.paths.OutSandbox, outDir, transcriptFileName),
 		Stderr: path.Join(r.paths.OutSandbox, outDir, stderrFileName),

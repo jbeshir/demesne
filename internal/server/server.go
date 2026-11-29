@@ -32,6 +32,12 @@ const (
 	paramJobID             = "job_id"
 	paramTimeoutSeconds    = "timeout_seconds"
 	paramIncludeStdoutTail = "include_stdout_tail"
+	paramRepo              = "repo"
+	paramBase              = "base"
+	paramHead              = "head"
+	paramMode              = "mode"
+	paramInstructions      = "instructions"
+	paramDesign            = "design"
 	sandboxHandleDesc      = "Sandbox handle returned by sandbox_create."
 
 	// agentNameCodex / agentNameClaudeCode are the caller-facing
@@ -56,6 +62,10 @@ type Runner interface {
 	StartScript(req sandbox.ScriptRequest, notify sandbox.TerminalNotifier) sandbox.JobID
 	StartAgent(req sandbox.AgentRequest, notify sandbox.TerminalNotifier) sandbox.JobID
 	StartResearch(req sandbox.ResearchRequest, notify sandbox.TerminalNotifier) sandbox.JobID
+	// CodeReview reviews a change in a host repository; StartCodeReview
+	// validates the request and runs the review in the background.
+	CodeReview(ctx context.Context, req sandbox.CodeReviewRequest) (sandbox.CodeReviewResult, error)
+	StartCodeReview(req sandbox.CodeReviewRequest, notify sandbox.TerminalNotifier) (sandbox.JobID, error)
 	Status(req sandbox.StatusRequest) (sandbox.StatusResult, error)
 	Wait(ctx context.Context, req sandbox.WaitRequest) (sandbox.WaitResult, error)
 	Cancel(ctx context.Context, req sandbox.CancelRequest) (sandbox.CancelResult, error)
@@ -253,12 +263,7 @@ func (s *Server) registerTools() {
 			mcp.Description(directoriesDesc),
 			mcp.Items(stringArrayItems()),
 		),
-		mcp.WithBoolean(paramBackground,
-			mcp.Description("When true, returns immediately with {job_id, status:\"running\"} "+
-				"instead of blocking and automatically attempts one advisory terminal MCP logging notification; "+
-				"client display or wake is not guaranteed, so poll with sandbox_status / sandbox_wait; "+
-				"cancel with sandbox_cancel."),
-		),
+		mcp.WithBoolean(paramBackground, mcp.Description(backgroundParamDescription)),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(false),
@@ -406,12 +411,7 @@ func (s *Server) registerTools() {
 				"Rendered as a bulleted Definition of done block."),
 			mcp.Items(stringArrayItems()),
 		),
-		mcp.WithBoolean(paramBackground,
-			mcp.Description("When true, returns immediately with {job_id, status:\"running\"} "+
-				"instead of blocking and automatically attempts one advisory terminal MCP logging notification; "+
-				"client display or wake is not guaranteed, so poll with sandbox_status / sandbox_wait; "+
-				"cancel with sandbox_cancel."),
-		),
+		mcp.WithBoolean(paramBackground, mcp.Description(backgroundParamDescription)),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(false),
@@ -450,24 +450,21 @@ func (s *Server) registerTools() {
 				"Rendered as a bulleted Definition of done block."),
 			mcp.Items(stringArrayItems()),
 		),
-		mcp.WithBoolean(paramBackground,
-			mcp.Description("When true, returns immediately with {job_id, status:\"running\"} "+
-				"instead of blocking and automatically attempts one advisory terminal MCP logging notification; "+
-				"client display or wake is not guaranteed, so poll with sandbox_status / sandbox_wait; "+
-				"cancel with sandbox_cancel."),
-		),
+		mcp.WithBoolean(paramBackground, mcp.Description(backgroundParamDescription)),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(true),
 	), s.handleSandboxResearch)
 
+	s.mcpServer.AddTool(codeReviewTool(modelOpt, allowed), s.handleSandboxCodeReview)
+
 	s.mcpServer.AddTool(mcp.NewTool(sandbox.ToolSandboxStatus,
 		mcp.WithDescription(statusToolDescription),
 		mcp.WithOutputSchema[statusOutput](),
 		mcp.WithString(paramJobID,
 			mcp.Required(),
-			mcp.Description("Job ID returned by a background sandbox_script/agent/research call."),
+			mcp.Description("Job ID returned by a background sandbox_script/agent/research/code_review call."),
 		),
 		mcp.WithBoolean(paramIncludeStdoutTail,
 			mcp.Description("When true, include the existing bounded stdout tail. Defaults to false."),
@@ -483,7 +480,7 @@ func (s *Server) registerTools() {
 		mcp.WithOutputSchema[waitOutput](),
 		mcp.WithString(paramJobID,
 			mcp.Required(),
-			mcp.Description("Job ID returned by a background sandbox_script/agent/research call."),
+			mcp.Description("Job ID returned by a background sandbox_script/agent/research/code_review call."),
 		),
 		mcp.WithNumber(paramTimeoutSeconds,
 			mcp.Description("Maximum seconds to wait for the job to reach a terminal state. "+
@@ -500,7 +497,7 @@ func (s *Server) registerTools() {
 		mcp.WithOutputSchema[cancelOutput](),
 		mcp.WithString(paramJobID,
 			mcp.Required(),
-			mcp.Description("Job ID returned by a background sandbox_script/agent/research call."),
+			mcp.Description("Job ID returned by a background sandbox_script/agent/research/code_review call."),
 		),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
@@ -528,6 +525,13 @@ func (s *Server) registerTools() {
 		mcp.WithOpenWorldHintAnnotation(false),
 	), s.handleSandboxUsageReport)
 }
+
+// backgroundParamDescription is the `background` param of every tool that can
+// run as a background job.
+const backgroundParamDescription = "When true, returns immediately with {job_id, status:\"running\"} " +
+	"instead of blocking and automatically attempts one advisory terminal MCP logging notification; " +
+	"client display or wake is not guaranteed, so poll with sandbox_status / sandbox_wait; " +
+	"cancel with sandbox_cancel."
 
 const imageParamDescription = "Container image. One of: 'node' (node:22), " +
 	"'python' (python:3.12), 'go' (golang:1), 'anaconda' " +

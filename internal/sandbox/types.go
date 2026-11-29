@@ -1,6 +1,9 @@
 package sandbox
 
-import "github.com/jbeshir/demesne/internal/egress"
+import (
+	"github.com/jbeshir/demesne/internal/codereview"
+	"github.com/jbeshir/demesne/internal/egress"
+)
 
 // EgressMode is an alias for egress.Mode (kept so existing
 // sandbox.EgressXxx references compile unchanged).
@@ -170,4 +173,38 @@ type WaitRequest struct {
 type CancelRequest struct {
 	// JobID is the public handle returned by a background spawn.
 	JobID JobID
+}
+
+// CodeReviewRequest captures the inputs to sandbox_code_review.
+type CodeReviewRequest struct {
+	// Repo is the host directory of the git repository to review; it is
+	// mounted read-only at /in/<basename>.
+	Repo string
+	// Base and Head are the revisions to diff; see codereview.Request.
+	Base string
+	Head string
+	Mode codereview.Mode
+	// Model overrides the generalist finder's model and selects the
+	// provider; empty selects the default provider and the mode's tier.
+	Model string
+	// Instructions is a repo-relative path to review rules, or empty.
+	Instructions string
+	// Design runs the advisory design finder (standard mode).
+	Design bool
+}
+
+// CodeReviewResult captures the outputs of sandbox_code_review.
+type CodeReviewResult struct {
+	JobID      JobID
+	OutputPath string
+	// ExitCode is 0 when at least one finder stage succeeded, else 1.
+	ExitCode int
+	Findings []codereview.Finding
+	Summary  codereview.Summary
+	// Review is REVIEW.md, cut to its first reviewResultLimit bytes.
+	Review         string
+	CostUSD        float64
+	TotalUsageUSD  float64
+	PerModelTokens map[string]TokenTotals
+	UsageSummary   string
 }

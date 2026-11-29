@@ -50,6 +50,7 @@ const (
 	ToolSandboxScript      = "sandbox_script"
 	ToolSandboxAgent       = "sandbox_agent"
 	ToolSandboxResearch    = "sandbox_research"
+	ToolSandboxCodeReview  = "sandbox_code_review"
 	ToolSandboxCreate      = "sandbox_create"
 	ToolSandboxExec        = "sandbox_exec"
 	ToolSandboxDestroy     = "sandbox_destroy"
@@ -508,7 +509,7 @@ func (r *Runner) resolveMounts(files, directories []string) ([]opensandbox.Volum
 		volumes = append(volumes, opensandbox.Volume{
 			Name:      "in-" + fmt.Sprint(len(volumes)),
 			Host:      &opensandbox.Host{Path: resolved},
-			MountPath: "/in/" + base,
+			MountPath: inputMountPath(resolved),
 			ReadOnly:  true,
 		})
 		return nil
@@ -633,4 +634,10 @@ func dockerRemoveDepend(ctx context.Context, target string) error {
 // hex-validated (containerIDFromError) or otherwise OpenSandbox-generated.
 func dockerCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "docker", args...) //nolint:gosec // argv-only; subcommand const, args hex-validated
+}
+
+// inputMountPath is where a caller-supplied host input (an already
+// resolved path) is mounted: read-only at /in/<basename>.
+func inputMountPath(resolved string) string {
+	return "/in/" + filepath.Base(resolved)
 }
