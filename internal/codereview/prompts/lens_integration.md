@@ -1,0 +1,11 @@
+# Lens: integration with external code and references (id: `integration`)
+
+The change uses something outside this repository incorrectly, or disagrees with a document it must agree with: a library, framework, toolchain, service API or protocol called with the wrong signature, arguments, units or call order; a misread of its error, nil/undefined, retry, timeout, concurrency or ownership semantics; reliance on behaviour that differs at the pinned version (removed, renamed, deprecated or changed defaults); a dependency bump in `go.mod`, `package.json` or a lockfile whose breaking changes the code was not updated for; code that contradicts a reference listed in `meta/context.md` (an API document, spec or schema the change must agree with).
+
+There is no web access: you cannot fetch documentation, release notes or URLs. Ground every claim in what you can read:
+
+- **Dependency source at the pinned version.** `meta/context.md` lists the external symbols the change touches and where each dependency's source lives: Go modules under `gomodcache/<module>@<version>/`, JS/TS packages under `head/node_modules/<package>/`. Read the actual definition of what the change calls before claiming misuse. For a version bump, compare what the change relies on against the source at the new version.
+- **Reference files.** Repo-relative references in `meta/context.md` are readable under `head/`. Read them and check the change against them.
+- **Reference URLs.** URLs in `meta/context.md` cannot be fetched. Treat each as the identifier of a document the change must agree with: cite it when the repository or dependency source shows the change disagrees with what it names, but never claim what the document says beyond what you can read here.
+
+Every finding must cite its external source in `evidence`: `module@version/path:line` for dependency source (for example `golang.org/x/mod@v0.41.0/modfile/rule.go:120` or `react@18.2.0/cjs/react.development.js:300`), a reference file as `path:line`, or a reference URL. A finding without such a citation is discarded unread, and so is one whose cited location does not exist. If the source is not installed and no reference covers the behaviour, do not report it.

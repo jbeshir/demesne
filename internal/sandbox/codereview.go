@@ -110,6 +110,7 @@ func (r *Runner) hostCodeReviewSpec(req CodeReviewRequest) (codeReviewSpec, erro
 	}
 	review := codereview.Request{
 		Mode: mode, Base: req.Base, Head: req.Head, Instructions: req.Instructions, Design: req.Design,
+		References: req.References,
 	}
 	if err := review.Validate(); err != nil {
 		return codeReviewSpec{}, err

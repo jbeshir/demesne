@@ -86,6 +86,17 @@ func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
 	return handler(inv), nil
 }
 
+// stageCallsIn lists the stage ids invoked, in call order.
+func (f *fakeExecutor) stageCallsIn() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]string, len(f.stageCalls))
+	for i, inv := range f.stageCalls {
+		ids[i] = path.Base(inv.Dir)
+	}
+	return ids
+}
+
 func (f *fakeExecutor) stageCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -99,6 +110,9 @@ type prepareFixture struct {
 	headFiles map[string]string
 	baseFiles map[string]string
 	deps      map[string]string
+	// reviewFiles are other review-directory files (e.g. module-cache
+	// source), by review-relative path.
+	reviewFiles map[string]string
 }
 
 func defaultPrepareFixture() prepareFixture {
@@ -132,6 +146,9 @@ func (p prepareFixture) handler(t *testing.T) stageHandler {
 		}
 		for eco, status := range p.deps {
 			files[path.Join(depsDir, eco+".status")] = status + "\n"
+		}
+		for name, data := range p.reviewFiles {
+			files[name] = data
 		}
 		for name, data := range files {
 			writeTestFile(t, filepath.Join(review, name), data)

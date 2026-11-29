@@ -129,7 +129,8 @@ func TestRun_InvalidRequestRunsNothing(t *testing.T) {
 		{"head with space", func(r *Request) { r.Head = "a b" }, ErrInvalidRevision},
 		{"absolute instructions", func(r *Request) { r.Instructions = "/etc/passwd" }, ErrInvalidInstructionsPath},
 		{"traversing instructions", func(r *Request) { r.Instructions = "../CLAUDE.md" }, ErrInvalidInstructionsPath},
-		{"unknown mode", func(r *Request) { r.Mode = "deep" }, ErrUnknownMode},
+		{"unknown mode", func(r *Request) { r.Mode = "exhaustive" }, ErrUnknownMode},
+		{"absolute reference", func(r *Request) { r.References = []string{"/abs/ref.md"} }, ErrInvalidReference},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -8,12 +8,14 @@ import (
 )
 
 func TestParseMode(t *testing.T) {
-	for in, want := range map[string]Mode{"": ModeStandard, "quick": ModeQuick, "standard": ModeStandard} {
+	for in, want := range map[string]Mode{
+		"": ModeStandard, "quick": ModeQuick, "standard": ModeStandard, "deep": ModeDeep,
+	} {
 		got, err := ParseMode(in)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
-	for _, in := range []string{"Quick", "deep", "fast"} {
+	for _, in := range []string{"Quick", "Deep", "fast"} {
 		_, err := ParseMode(in)
 		require.ErrorIs(t, err, ErrUnknownMode, in)
 	}

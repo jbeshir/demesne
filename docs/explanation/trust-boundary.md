@@ -86,6 +86,13 @@ directory. Repository content, including any `CLAUDE.md` in it, is
 untrusted data to the reviewers, except the rules in the file the caller
 names in `instructions`.
 
+Because there is no web access, the deep-mode `integration` lens cannot
+read online documentation or release notes. It grounds claims about
+external behaviour in the caller's `references` (repo files are read;
+URLs are identifiers only) and in dependency source in the module cache
+or `node_modules`, and the host drops integration findings that cite no
+such source.
+
 ## Host MCP tools
 
 When host MCP servers are configured, the agent also reaches them

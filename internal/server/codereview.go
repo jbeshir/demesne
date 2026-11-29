@@ -28,6 +28,18 @@ Modes:
   quick     one generalist finder on the provider's cheap tier
   standard  (default) the generalist on the strong tier, plus an advisory
             design finder when 'design' is true (the default)
+  deep      the standard finders, plus cheap-tier lenses (logic,
+            error-handling, concurrency, security, contract, resources,
+            integration) that a router picks for the change; candidates
+            are screened for citations that do not resolve, clustered,
+            and each cluster is checked by a strong-tier refute verifier,
+            which drops the ones it disproves
+
+'references' lists URLs or repo-relative files the change must agree with
+(API docs, specs). Files are read from the head tree; URLs cannot be
+fetched (stages have no web access) and serve as identifiers. In deep mode
+the integration lens grounds external claims in references and dependency
+source only, citing module@version/path:line, a reference file or a URL.
 
 Egress is always 'package-managers' (for dependency resolution); 'open' is
 never used, since a repository input plus open egress is the exfiltration
@@ -35,7 +47,8 @@ shape demesne refuses.
 
 Outputs in output_dir: findings.json (array of findings: path, line_start,
 line_end, severity 0-3 with 0 most severe, kind defect|advisory, title,
-trigger, evidence, confidence, finders), review.json (run metadata),
+trigger, evidence, confidence, finders; in deep mode also the verifier's
+verdict), review.json (run metadata, including what was dropped and why),
 REVIEW.md, prepare.json, progress.log and stages/<id>/. At most 10 defects
 are reported, ranked by severity then confidence. Completed stages are
 checkpointed under the output root, so rerunning the same review (same
@@ -61,9 +74,10 @@ func codeReviewTool(modelOpt mcp.ToolOption, allowed []string) mcp.Tool {
 		),
 		mcp.WithString(paramHead, mcp.Description("Head revision. Defaults to HEAD.")),
 		mcp.WithString(paramMode,
-			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder) or 'standard' (default; "+
-				"strong-tier generalist plus the advisory design finder)."),
-			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard)),
+			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; "+
+				"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected "+
+				"lenses, clustering and a refute verifier per cluster)."),
+			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard), string(codereview.ModeDeep)),
 		),
 		modelOpt,
 		mcp.WithString(paramInstructions,
@@ -71,8 +85,13 @@ func codeReviewTool(modelOpt mcp.ToolOption, allowed []string) mcp.Tool {
 				"the project's standards."),
 		),
 		mcp.WithBoolean(paramDesign,
-			mcp.Description("Run the advisory design finder (standard mode). Defaults to true."),
+			mcp.Description("Run the advisory design finder (standard and deep modes). Defaults to true."),
 			mcp.DefaultBool(true),
+		),
+		mcp.WithArray(paramReferences,
+			mcp.Description("Optional http(s) URLs or repo-relative file paths of documents the change must agree "+
+				"with (API docs, specs). Files are read at head; URLs cannot be fetched and serve as identifiers."),
+			mcp.Items(stringArrayItems()),
 		),
 		mcp.WithBoolean(paramBackground, mcp.Description(backgroundParamDescription)),
 		mcp.WithReadOnlyHintAnnotation(false),
@@ -114,6 +133,10 @@ func codeReviewRequestFrom(request mcp.CallToolRequest, repo string) (sandbox.Co
 	if err != nil {
 		return sandbox.CodeReviewRequest{}, err
 	}
+	references, err := optionalStringSlice(request, paramReferences)
+	if err != nil {
+		return sandbox.CodeReviewRequest{}, err
+	}
 	return sandbox.CodeReviewRequest{
 		Repo:         repo,
 		Base:         request.GetString(paramBase, ""),
@@ -122,6 +145,7 @@ func codeReviewRequestFrom(request mcp.CallToolRequest, repo string) (sandbox.Co
 		Model:        request.GetString(paramModel, ""),
 		Instructions: request.GetString(paramInstructions, ""),
 		Design:       request.GetBool(paramDesign, true),
+		References:   references,
 	}, nil
 }
 

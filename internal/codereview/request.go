@@ -30,7 +30,7 @@ func (r Request) Validate() error {
 	if r.Instructions != "" && !isRepoRelativePath(r.Instructions) {
 		return fmt.Errorf("%w: %q", ErrInvalidInstructionsPath, r.Instructions)
 	}
-	return nil
+	return validateReferences(r.References)
 }
 
 // validateRevision accepts the empty string (the default) and any revision

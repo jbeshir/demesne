@@ -69,8 +69,11 @@ type Request struct {
 	// Instructions is a repo-relative path to review rules (e.g. CLAUDE.md);
 	// empty when the caller gave none.
 	Instructions string
-	// Design runs the advisory design finder (standard mode only).
+	// Design runs the advisory design finder (standard and deep modes).
 	Design bool
+	// References are http(s) URLs or repo-relative paths of documents the
+	// change must agree with (API docs, specs); every finder is told of them.
+	References []string
 	// Model overrides the generalist finder's model; empty selects the mode's
 	// tier.
 	Model agents.ModelName
@@ -141,17 +144,22 @@ func Run(ctx context.Context, exec Executor, paths Paths, req Request) (Result, 
 	defer progress.close()
 
 	runner := stageRunner{
-		exec: exec, agent: req.Agent, paths: paths, out: dirs.out, store: store,
+		exec: exec, agent: req.Agent, paths: paths, review: dirs.review, out: dirs.out, store: store,
 		progress: progress, contextDigest: prep.contextDigest, slots: make(chan struct{}, maxParallelStages),
 	}
-	specs := planStages(req.Mode, req.Agent.ModelTiers(), req.Model, req.Design)
-	outcomes := runner.runAll(ctx, specs)
+	tiers := req.Agent.ModelTiers()
+	finders := planStages(req.Mode, tiers, req.Model, req.Design)
+	var run reviewRun
+	if req.Mode == ModeDeep {
+		run = runner.deepReview(ctx, finders, tiers, prep.References)
+	} else {
+		run = runner.finderReview(ctx, finders)
+	}
 
-	report := buildReport(outcomes, progress)
 	res := Result{
-		Findings: report.findings,
-		Summary:  newSummary(req, prep.Prepared, outcomes, report.dropped),
-		ExitCode: exitCode(outcomes),
+		Findings: run.report.findings,
+		Summary:  newSummary(req, prep.Prepared, run.stages, run.report.dropped),
+		ExitCode: exitCode(run.finders),
 	}
 	res.ReviewMarkdown = renderMarkdown(res.Findings, res.Summary)
 	if err := writeOutputs(dirs.out, res); err != nil {
@@ -198,8 +206,8 @@ func openRootDir(dir string) (*os.Root, error) {
 }
 
 // exitCode is 0 when at least one finder stage produced output.
-func exitCode(outcomes []stageOutcome) int {
-	for _, o := range outcomes {
+func exitCode(finders []stageOutcome) int {
+	for _, o := range finders {
 		if o.Err == nil {
 			return 0
 		}

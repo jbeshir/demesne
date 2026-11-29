@@ -28,14 +28,14 @@ func stageModels(specs []stageSpec) map[string]agents.ModelName {
 func TestPlanStages_QuickUsesCheapTierAndIgnoresDesign(t *testing.T) {
 	specs := planStages(ModeQuick, testTiers, "", true)
 	assert.Equal(t, map[string]agents.ModelName{stageGeneralist: testCheap}, stageModels(specs))
-	assert.Equal(t, generalistPrompt, specs[0].Prompt)
+	assert.Equal(t, []string{"prompts/_context.md", contextFile, "prompts/finder_generalist.md"}, specs[0].Reads)
 	assert.Equal(t, findingsSchema, specs[0].Schema)
 }
 
 func TestPlanStages_StandardStrongGeneralistAndDesign(t *testing.T) {
 	specs := planStages(ModeStandard, testTiers, "", true)
 	assert.Equal(t, map[string]agents.ModelName{stageGeneralist: testStrong, stageDesign: testStrong}, stageModels(specs))
-	assert.Equal(t, designPrompt, specs[1].Prompt)
+	assert.Equal(t, "prompts/finder_design.md", specs[1].Reads[2])
 }
 
 func TestPlanStages_ModelOverridesGeneralistOnly(t *testing.T) {
@@ -60,7 +60,7 @@ func newTestRunner(t *testing.T, exec Executor) stageRunner {
 	require.NoError(t, err)
 	t.Cleanup(progress.close)
 	return stageRunner{
-		exec: exec, agent: fakeAgent{}, paths: paths, out: dirs.out, store: store,
+		exec: exec, agent: fakeAgent{}, paths: paths, review: dirs.review, out: dirs.out, store: store,
 		progress: progress, contextDigest: "ctx", slots: make(chan struct{}, maxParallelStages),
 	}
 }
@@ -139,9 +139,7 @@ func TestRunAll_ConcurrencyBoundedAndOrdered(t *testing.T) {
 	runner := newTestRunner(t, exec)
 	var specs []stageSpec
 	for i := range 3 * maxParallelStages {
-		specs = append(specs, stageSpec{
-			ID: fmt.Sprintf("stage-%d", i), Prompt: generalistPrompt, Model: testCheap, Schema: findingsSchema,
-		})
+		specs = append(specs, finderSpec(fmt.Sprintf("stage-%d", i), testCheap, generalistPrompt))
 	}
 
 	outcomes := runner.runAll(t.Context(), specs)

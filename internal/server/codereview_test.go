@@ -14,6 +14,7 @@ import (
 
 const (
 	testRepo          = "/src/repo"
+	testReferenceFile = "docs/api.md"
 	bgCodeReviewJobID = "bg-review-job"
 )
 
@@ -136,10 +137,39 @@ func TestCodeReviewModelEnum(t *testing.T) {
 
 	modes, ok := toolEnumStrings(t, s, sandbox.ToolSandboxCodeReview, paramMode)
 	require.True(t, ok)
-	assert.Equal(t, []string{"quick", "standard"}, modes)
+	assert.Equal(t, []string{"quick", "standard", "deep"}, modes)
 }
 
 func TestCodeReviewRepoDescriptionReflectsAllowlist(t *testing.T) {
 	s := NewServer(&fakeRunner{allowedPaths: []string{"/srv/code"}})
 	assert.Contains(t, toolPropDescription(t, s, sandbox.ToolSandboxCodeReview, paramRepo), "`/srv/code`")
+}
+
+func TestHandleSandboxCodeReview_ReferencesForwardedAndDeepModeAccepted(t *testing.T) {
+	r := &fakeRunner{}
+	s := NewServer(r)
+
+	res, err := s.handleSandboxCodeReview(context.Background(), newRequest(map[string]any{
+		paramRepo: testRepo, paramMode: "deep",
+		paramReferences: []any{testReferenceFile, "https://example.com/spec"},
+	}))
+	require.NoError(t, err)
+	require.False(t, res.IsError, msgUnexpectedErr, resultText(t, res))
+	assert.Equal(t, sandbox.CodeReviewRequest{
+		Repo: testRepo, Mode: codereview.ModeDeep, Design: true,
+		References: []string{testReferenceFile, "https://example.com/spec"},
+	}, r.gotCodeReviewReq)
+}
+
+func TestHandleSandboxCodeReview_ReferencesMustBeStrings(t *testing.T) {
+	r := &fakeRunner{}
+	s := NewServer(r)
+
+	res, err := s.handleSandboxCodeReview(context.Background(), newRequest(map[string]any{
+		paramRepo: testRepo, paramReferences: []any{testReferenceFile, 3},
+	}))
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, resultText(t, res), "references[1] is not a string")
+	assert.Zero(t, r.codeReviewCalls)
 }

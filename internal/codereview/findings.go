@@ -26,6 +26,12 @@ const (
 	dropInvalid       = "invalid"
 	dropNotIntroduced = "not_introduced"
 	dropOverBudget    = "over_budget"
+	// dropUnresolvedCitation: every location the evidence cites is missing.
+	dropUnresolvedCitation = "unresolved_citation"
+	// dropUngrounded: an integration finding cites no URL, dependency source
+	// or reference file. The verifier uses the same reason for any claim
+	// about external behaviour without a supporting citation.
+	dropUngrounded = "ungrounded_external_claim"
 )
 
 // Finding is one element of findings.json.
@@ -45,16 +51,22 @@ type Finding struct {
 	Confidence float64 `json:"confidence"`
 	// Finders are the candidate ids ("<stage>#<n>") merged into the finding.
 	Finders []string `json:"finders"`
+	// Verdict is the refute verifier's assessment; present only when a
+	// verifier ran (deep mode).
+	Verdict *Verdict `json:"verdict,omitempty"`
 }
 
 // DroppedFinding is a candidate (or merged finding) left out of
 // findings.json, and why.
 type DroppedFinding struct {
-	Title     string   `json:"title"`
-	Path      string   `json:"path"`
-	LineStart int      `json:"line_start"`
-	Reason    string   `json:"reason"`
-	Finders   []string `json:"finders"`
+	Title     string `json:"title"`
+	Path      string `json:"path"`
+	LineStart int    `json:"line_start"`
+	Reason    string `json:"reason"`
+	// Detail explains the reason where one is known: the unresolved
+	// citations, or the verifier's evidence.
+	Detail  string   `json:"detail,omitempty"`
+	Finders []string `json:"finders"`
 }
 
 // candidateFinding is one finding as a finder stage reported it
@@ -102,24 +114,37 @@ type report struct {
 // and pre-existing candidates are dropped, duplicates across finders are
 // merged, and defects beyond the budget are dropped.
 func buildReport(outcomes []stageOutcome, progress *progressLog) report {
+	kept, dropped := screenCandidates(outcomes, progress)
+	return finishReport(mergeDuplicates(kept), dropped)
+}
+
+// screenCandidates lists the successful finders' candidates, dropping
+// invalid and pre-existing ones.
+func screenCandidates(outcomes []stageOutcome, progress *progressLog) ([]candidate, []DroppedFinding) {
 	var kept []candidate
 	dropped := []DroppedFinding{}
 	for _, c := range collectCandidates(outcomes) {
 		switch {
 		case !validCandidate(c.candidateFinding):
 			progress.logf("%s: dropped invalid candidate %s", c.Stage, c.ID)
-			dropped = append(dropped, droppedCandidate(c, dropInvalid))
+			dropped = append(dropped, droppedCandidate(c, dropInvalid, ""))
 		case !c.Introduced:
-			dropped = append(dropped, droppedCandidate(c, dropNotIntroduced))
+			dropped = append(dropped, droppedCandidate(c, dropNotIntroduced, ""))
 		default:
 			kept = append(kept, c)
 		}
 	}
-	findings, over := applyDefectBudget(rankFindings(mergeDuplicates(kept)), defaultDefectBudget)
-	for i := range findings {
-		findings[i].ID = "F" + strconv.Itoa(i+1)
+	return kept, dropped
+}
+
+// finishReport ranks findings, applies the defect budget and assigns ids;
+// dropped is what earlier steps left out.
+func finishReport(findings []Finding, dropped []DroppedFinding) report {
+	ranked, over := applyDefectBudget(rankFindings(findings), defaultDefectBudget)
+	for i := range ranked {
+		ranked[i].ID = "F" + strconv.Itoa(i+1)
 	}
-	return report{findings: findings, dropped: append(dropped, over...)}
+	return report{findings: ranked, dropped: append(dropped, over...)}
 }
 
 // collectCandidates lists every successful finder's findings with ids
@@ -152,8 +177,10 @@ func validCandidate(f candidateFinding) bool {
 		f.Confidence >= 0 && f.Confidence <= 1
 }
 
-func droppedCandidate(c candidate, reason string) DroppedFinding {
-	return DroppedFinding{Title: c.Title, Path: c.Path, LineStart: c.LineStart, Reason: reason, Finders: []string{c.ID}}
+func droppedCandidate(c candidate, reason, detail string) DroppedFinding {
+	return DroppedFinding{
+		Title: c.Title, Path: c.Path, LineStart: c.LineStart, Reason: reason, Detail: detail, Finders: []string{c.ID},
+	}
 }
 
 // mergeDuplicates groups candidates from different stages that report the

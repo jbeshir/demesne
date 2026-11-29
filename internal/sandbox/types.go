@@ -189,8 +189,11 @@ type CodeReviewRequest struct {
 	Model string
 	// Instructions is a repo-relative path to review rules, or empty.
 	Instructions string
-	// Design runs the advisory design finder (standard mode).
+	// Design runs the advisory design finder (standard and deep modes).
 	Design bool
+	// References are http(s) URLs or repo-relative paths of documents the
+	// change must agree with; see codereview.Request.
+	References []string
 }
 
 // CodeReviewResult captures the outputs of sandbox_code_review.

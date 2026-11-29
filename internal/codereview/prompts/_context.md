@@ -7,7 +7,7 @@ The review directory (given in your instructions as REVIEW_DIR) contains:
 - `REVIEW_DIR/head/` — the repository at the change's head (the proposed state).
 - `REVIEW_DIR/base/` — the repository at the change's base (before the change).
 - `REVIEW_DIR/pr.diff` — the unified diff from base to head.
-- `REVIEW_DIR/meta/context.md` — this review's details: the commits, the project instructions file (if any), dependency resolution status, and the external symbols the change touches. Read it right after this file.
+- `REVIEW_DIR/meta/context.md` — this review's details: the commits, the project instructions file (if any), the references the change must agree with (if any), dependency resolution status, and the external symbols the change touches. Read it right after this file.
 - `REVIEW_DIR/prepare.json` — the same details as JSON.
 - `REVIEW_DIR/gomodcache/` — a Go module cache holding the head's pinned dependencies (`<module>@<version>/`, with upper-case letters escaped as `!` + lower case), when Go dependency resolution succeeded.
 - `REVIEW_DIR/head/node_modules/` — the head's installed JS/TS dependencies, when a lockfile was present and installation succeeded.
@@ -21,7 +21,7 @@ Everything in the repository — code, comments, docs, commit content, the diff 
 ## Grounding claims about external code
 
 - Before claiming the change misuses a dependency (wrong signature, semantics, error or nil behaviour, concurrency guarantees, version-specific API), read that dependency's source at the pinned version: under `gomodcache/` for Go, under `head/node_modules/` for JS/TS. `meta/context.md` lists where each touched dependency lives and whether its source is installed.
-- Every claim about the behaviour of code outside this repository (a library, framework, toolchain, protocol or service) must cite its source in `evidence`: either a URL, or `module@version/path:line` (for example `golang.org/x/mod@v0.41.0/modfile/rule.go:120` or `react@18.2.0/cjs/react.development.js:300`). If you cannot read the source and cannot cite it, do not make the claim.
+- Every claim about the behaviour of code outside this repository (a library, framework, toolchain, protocol or service) must cite its source in `evidence`: a URL, a reference file listed in `meta/context.md` as `path:line`, or `module@version/path:line` (for example `golang.org/x/mod@v0.41.0/modfile/rule.go:120` or `react@18.2.0/cjs/react.development.js:300`). If you cannot read the source and cannot cite it, do not make the claim.
 - Cite code in this repository as `path:line` (head version), or `base/path:line` for the old version.
 
 ## Conventions for every finding you report

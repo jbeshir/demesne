@@ -26,6 +26,10 @@ func renderMarkdown(findings []Finding, s Summary) string {
 	if s.Instructions != nil {
 		fmt.Fprintf(&b, "- Instructions: `%s` (%s)\n", s.Instructions.Path, foundWord(s.Instructions.Found))
 	}
+	if refs := s.References; len(refs.Files)+len(refs.MissingFiles)+len(refs.URLs) > 0 {
+		fmt.Fprintf(&b, "- References: %d files, %d missing, %d URLs\n",
+			len(refs.Files), len(refs.MissingFiles), len(refs.URLs))
+	}
 	for _, d := range s.Dependencies {
 		fmt.Fprintf(&b, "- Dependencies (%s): %s\n", d.Ecosystem, d.Status)
 	}
@@ -62,6 +66,10 @@ func writeFindingSection(b *strings.Builder, title string, findings []Finding, k
 		fmt.Fprintf(b, "`%s:%d-%d` · %s · confidence %.2f · %s\n\n",
 			f.Path, f.LineStart, f.LineEnd, f.Category, f.Confidence, strings.Join(f.Finders, ", "))
 		fmt.Fprintf(b, "**Trigger.** %s\n\n**Evidence.** %s\n\n", f.Trigger, f.Evidence)
+		if v := f.Verdict; v != nil {
+			fmt.Fprintf(b, "**Verifier.** %s (%s, confidence %.2f): %s\n\n",
+				v.Verdict, v.Reason, v.Confidence, v.Evidence)
+		}
 	}
 }
 
@@ -72,6 +80,9 @@ func writeDroppedSection(b *strings.Builder, dropped []DroppedFinding) {
 	b.WriteString("## Dropped\n\n")
 	for _, d := range dropped {
 		fmt.Fprintf(b, "- %s: %s (`%s:%d`; %s)\n", d.Reason, d.Title, d.Path, d.LineStart, strings.Join(d.Finders, ", "))
+		if d.Detail != "" {
+			fmt.Fprintf(b, "  %s\n", d.Detail)
+		}
 	}
 	b.WriteString("\n")
 }

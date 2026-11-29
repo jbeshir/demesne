@@ -18,9 +18,9 @@
     },
     "mode": {
       "type": "string",
-      "enum": ["quick", "standard"],
+      "enum": ["quick", "standard", "deep"],
       "default": "standard",
-      "description": "Review depth: 'quick' (one cheap-tier generalist finder) or 'standard' (strong-tier generalist plus the advisory design finder)."
+      "description": "Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected lenses, clustering and a refute verifier per cluster)."
     },
     "model": {
       "type": "string",
@@ -33,7 +33,12 @@
     "design": {
       "type": "boolean",
       "default": true,
-      "description": "Run the advisory design finder (standard mode)."
+      "description": "Run the advisory design finder (standard and deep modes)."
+    },
+    "references": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Optional http(s) URLs or repo-relative file paths of documents the change must agree with (API docs, specs). Files are read at head; URLs cannot be fetched and serve as identifiers."
     },
     "background": {
       "type": "boolean",

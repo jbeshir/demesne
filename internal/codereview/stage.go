@@ -18,10 +18,16 @@ import (
 const maxParallelStages = 6
 
 // Stage ids; each is also the stage's working-directory and out-directory
-// name, and the prefix of its candidate ids ("generalist#1").
+// name, and the prefix of its candidate ids ("generalist#1"). Lens stages
+// are lensStagePrefix + lens id, verifier stages verifyStagePrefix +
+// cluster id.
 const (
-	stageGeneralist = "generalist"
-	stageDesign     = "design"
+	stageGeneralist   = "generalist"
+	stageDesign       = "design"
+	stageRouter       = "router"
+	stageCluster      = "cluster"
+	lensStagePrefix   = "lens-"
+	verifyStagePrefix = "verify-"
 )
 
 // Stage run files.
@@ -30,6 +36,9 @@ const (
 	transcriptFileName = "transcript.jsonl"
 	stderrFileName     = "stderr.log"
 	outputFileName     = "output.json"
+	// inputsDir holds, in the review directory, the input file of each
+	// stage that has one (inputs/<stage>.json).
+	inputsDir = "inputs"
 	// reviewDirToken stands in for the review directory when digesting a
 	// stage prompt, so checkpoints don't depend on the job's paths.
 	reviewDirToken = "$REVIEW_DIR"
@@ -57,42 +66,71 @@ func (e *StageError) Unwrap() error { return e.Err }
 // stageSpec is one planned stage run.
 type stageSpec struct {
 	ID string
-	// Prompt is the embedded prompt file the stage follows after
-	// _context.md and meta/context.md.
-	Prompt string
+	// Reads are the review-directory files the stage reads first, in order:
+	// its embedded prompts and meta/context.md.
+	Reads []string
+	// Task is the instruction that follows the reads in the argv prompt.
+	Task   string
 	Model  agents.ModelName
 	Schema string
+	// Input is the stage's input file content, written to
+	// inputs/<id>.json; nil for a stage without one.
+	Input json.RawMessage
 }
 
-// planStages lists the stages a mode runs. model overrides the generalist's
-// tier when non-empty; design gates the advisory design finder.
+// finderSpec is a finder stage: it reads the shared context, then prompts
+// in order, and reports findings.
+func finderSpec(id string, model agents.ModelName, prompts ...string) stageSpec {
+	reads := []string{path.Join(promptsDir, contextPrompt), contextFile}
+	for _, p := range prompts {
+		reads = append(reads, path.Join(promptsDir, p))
+	}
+	return stageSpec{
+		ID:    id,
+		Reads: reads,
+		Task: fmt.Sprintf("perform that review of the change in REVIEW_DIR. This is independent review attempt "+
+			"%q; work on your own judgement. Return your findings as the structured output.", id),
+		Model:  model,
+		Schema: findingsSchema,
+	}
+}
+
+// planStages lists the finders a mode runs before any routing. model
+// overrides the generalist's tier when non-empty; design gates the
+// advisory design finder (ignored in quick mode).
 func planStages(mode Mode, tiers agents.ModelTiers, model agents.ModelName, design bool) []stageSpec {
 	generalist := func(tier agents.ModelName) stageSpec {
 		if model != "" {
 			tier = model
 		}
-		return stageSpec{ID: stageGeneralist, Prompt: generalistPrompt, Model: tier, Schema: findingsSchema}
+		return finderSpec(stageGeneralist, tier, generalistPrompt)
 	}
 	switch mode {
 	case ModeQuick:
 		return []stageSpec{generalist(tiers.Cheap)}
-	case ModeStandard:
+	case ModeStandard, ModeDeep:
 		specs := []stageSpec{generalist(tiers.Strong)}
 		if design {
-			specs = append(specs, stageSpec{ID: stageDesign, Prompt: designPrompt, Model: tiers.Strong, Schema: findingsSchema})
+			specs = append(specs, finderSpec(stageDesign, tiers.Strong, designPrompt))
 		}
 		return specs
 	}
 	return nil
 }
 
+// inputPath is the review-directory path of a stage's input file.
+func inputPath(id string) string {
+	return path.Join(inputsDir, id+".json")
+}
+
 // stagePrompt is the short argv prompt; everything else lives in files it
 // names.
 func stagePrompt(reviewDir string, spec stageSpec) string {
-	return fmt.Sprintf("REVIEW_DIR=%[1]s\n\nRead %[1]s/%[2]s/%[3]s, then %[1]s/%[4]s, then %[1]s/%[2]s/%[5]s, "+
-		"and perform that review of the change in REVIEW_DIR. This is independent review attempt %[6]q; work on "+
-		"your own judgement. Return your findings as the structured output.",
-		reviewDir, promptsDir, contextPrompt, contextFile, spec.Prompt, spec.ID)
+	reads := make([]string, len(spec.Reads))
+	for i, f := range spec.Reads {
+		reads[i] = reviewDir + "/" + f
+	}
+	return fmt.Sprintf("REVIEW_DIR=%s\n\nRead %s, and %s", reviewDir, strings.Join(reads, ", then "), spec.Task)
 }
 
 // stageOutcome is a finished stage: its schema-checked output, or Err.
@@ -109,6 +147,7 @@ type stageRunner struct {
 	exec          Executor
 	agent         StageAgent
 	paths         Paths
+	review        *os.Root
 	out           *os.Root
 	store         checkpointStore
 	progress      *progressLog
@@ -158,6 +197,9 @@ func (r stageRunner) run(ctx context.Context, spec stageSpec) stageOutcome {
 
 // execute runs the stage CLI and extracts its checked answer.
 func (r stageRunner) execute(ctx context.Context, spec stageSpec) (json.RawMessage, error) {
+	if err := r.writeInput(spec); err != nil {
+		return nil, err
+	}
 	outDir := path.Join(stagesDir, spec.ID)
 	argv := r.agent.StructuredCommand(agents.StructuredRequest{
 		Prompt:     stagePrompt(r.paths.ReviewSandbox, spec),
@@ -191,15 +233,37 @@ func (r stageRunner) execute(ctx context.Context, spec stageSpec) (json.RawMessa
 	return output, nil
 }
 
-// checkOutput decodes output as its schema's Go shape, so malformed answers
-// fail the stage instead of being checkpointed.
-func checkOutput(schema string, output json.RawMessage) error {
-	if schema == findingsSchema {
-		if _, err := decodeFindings(output); err != nil {
-			return err
-		}
+// writeInput writes the stage's input file into the review directory, where
+// the stage reads it.
+func (r stageRunner) writeInput(spec stageSpec) error {
+	if spec.Input == nil {
+		return nil
+	}
+	if err := r.review.MkdirAll(inputsDir, dirPerm); err != nil {
+		return fmt.Errorf("create %s: %w", inputsDir, err)
+	}
+	if err := r.review.WriteFile(inputPath(spec.ID), spec.Input, filePerm); err != nil {
+		return fmt.Errorf("write stage input: %w", err)
 	}
 	return nil
+}
+
+// checkOutput decodes output as its schema's Go shape (and checks the values
+// its enums and ranges allow), so malformed answers fail the stage instead
+// of being checkpointed.
+func checkOutput(schema string, output json.RawMessage) error {
+	var err error
+	switch schema {
+	case findingsSchema:
+		_, err = decodeFindings(output)
+	case routerSchema:
+		_, err = decodeRouter(output)
+	case clusterSchema:
+		_, err = decodeClusters(output)
+	case verdictSchema:
+		_, err = decodeVerdict(output)
+	}
+	return err
 }
 
 func (r stageRunner) failed(spec stageSpec, err error) stageOutcome {

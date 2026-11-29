@@ -52,6 +52,7 @@ type Prepared struct {
 	Dependencies []DependencyStatus `json:"dependencies"`
 	// Instructions is present when the request named an instructions file.
 	Instructions    *InstructionsFile `json:"instructions,omitempty"`
+	References      References        `json:"references"`
 	ExternalSymbols ExternalSymbols   `json:"external_symbols"`
 }
 
@@ -116,7 +117,7 @@ func prepare(ctx context.Context, exec Executor, dirs reviewDirs, paths Paths, r
 	if code != 0 {
 		return preparation{}, prepareFailure(dirs.out, code)
 	}
-	prep, err := assemblePrepare(dirs.review, req.Instructions)
+	prep, err := assemblePrepare(dirs.review, req.Instructions, req.References)
 	if err != nil {
 		return preparation{}, err
 	}
@@ -141,7 +142,7 @@ func prepareFailure(out *os.Root, code int) error {
 }
 
 // assemblePrepare reads what prepare.sh wrote into the review directory.
-func assemblePrepare(review *os.Root, instructions string) (Prepared, error) {
+func assemblePrepare(review *os.Root, instructions string, references []string) (Prepared, error) {
 	var meta [3]string
 	for i, name := range []string{"head_sha", "base_sha", "base_ref"} {
 		data, err := review.ReadFile(path.Join(metaDir, name))
@@ -163,6 +164,7 @@ func assemblePrepare(review *os.Root, instructions string) (Prepared, error) {
 		ChangedFiles:    changed,
 		Dependencies:    dependencyStatuses(review),
 		Instructions:    instructionsFile(review, instructions),
+		References:      resolveReferences(review, references),
 		ExternalSymbols: externalSymbols(review, changed),
 	}, nil
 }

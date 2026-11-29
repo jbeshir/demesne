@@ -57,4 +57,7 @@ func TestInputDigest_IndependentOfReviewDirButSensitiveToInputs(t *testing.T) {
 	other := spec
 	other.Model = testStrong
 	assert.NotEqual(t, digest, inputDigest(other, "ctx"))
+	withInput := spec
+	withInput.Input = json.RawMessage(`{"id":"c1"}`)
+	assert.NotEqual(t, digest, inputDigest(withInput, "ctx"))
 }

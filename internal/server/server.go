@@ -38,6 +38,7 @@ const (
 	paramMode              = "mode"
 	paramInstructions      = "instructions"
 	paramDesign            = "design"
+	paramReferences        = "references"
 	sandboxHandleDesc      = "Sandbox handle returned by sandbox_create."
 
 	// agentNameCodex / agentNameClaudeCode are the caller-facing

@@ -37,15 +37,17 @@ func cacheKey(in cacheKeyInput) string {
 	return hex.EncodeToString(sum[:])[:cacheKeyLen]
 }
 
-// inputDigest identifies exactly what a stage was asked, independent of the
-// job's paths: a checkpoint is reused only for the same digest.
+// inputDigest identifies exactly what a stage was asked (including its input
+// file), independent of the job's paths: a checkpoint is reused only for the
+// same digest.
 func inputDigest(spec stageSpec, contextDigest string) string {
 	data, err := json.Marshal(struct {
 		Model   agents.ModelName `json:"model"`
 		Prompt  string           `json:"prompt"`
 		Schema  string           `json:"schema"`
 		Context string           `json:"context"`
-	}{spec.Model, stagePrompt(reviewDirToken, spec), spec.Schema, contextDigest})
+		Input   json.RawMessage  `json:"input"`
+	}{spec.Model, stagePrompt(reviewDirToken, spec), spec.Schema, contextDigest, spec.Input})
 	if err != nil {
 		panic(fmt.Sprintf("codereview: encode input digest: %v", err))
 	}

@@ -31,7 +31,14 @@ const (
 	contextPrompt     = "_context.md"
 	generalistPrompt  = "finder_generalist.md"
 	designPrompt      = "finder_design.md"
+	lensPrompt        = "_lens.md"
+	routerPrompt      = "router.md"
+	clusterPrompt     = "cluster.md"
+	verifierPrompt    = "verifier_refute.md"
 	findingsSchema    = "findings.json"
+	routerSchema      = "router.json"
+	clusterSchema     = "cluster.json"
+	verdictSchema     = "verdict.json"
 )
 
 // promptsDigest is the sha256 over every embedded asset and the prepare

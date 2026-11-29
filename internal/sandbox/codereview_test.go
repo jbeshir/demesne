@@ -75,6 +75,20 @@ func TestHostCodeReviewSpec_RejectsBadRequest(t *testing.T) {
 
 	_, err = r.StartCodeReview(CodeReviewRequest{Repo: repo, Instructions: "../CLAUDE.md"}, nil)
 	require.ErrorIs(t, err, codereview.ErrInvalidInstructionsPath)
+
+	_, err = r.StartCodeReview(CodeReviewRequest{Repo: repo, References: []string{"ftp://example.com/x"}}, nil)
+	require.ErrorIs(t, err, codereview.ErrInvalidReference)
+}
+
+func TestHostCodeReviewSpec_ForwardsReferencesAndDeepMode(t *testing.T) {
+	repo := t.TempDir()
+	r := NewRunner(Config{AllowedPaths: []string{repo}, OutputRoot: t.TempDir()})
+	refs := []string{"docs/api.md", "https://example.com/spec"}
+
+	spec, err := r.hostCodeReviewSpec(CodeReviewRequest{Repo: repo, Mode: codereview.ModeDeep, References: refs})
+	require.NoError(t, err)
+	assert.Equal(t, codereview.ModeDeep, spec.review.Mode)
+	assert.Equal(t, refs, spec.review.References)
 }
 
 func TestStdoutBasenameForTool_CodeReview(t *testing.T) {
