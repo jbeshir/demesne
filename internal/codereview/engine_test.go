@@ -100,6 +100,7 @@ func TestRun_PrepareExitCodesMapToTypedErrors(t *testing.T) {
 		{prepareExitHeadNotFound, ErrHeadNotFound},
 		{prepareExitBaseNotFound, ErrBaseNotFound},
 		{prepareExitBaseRequired, ErrBaseRequired},
+		{prepareExitNoMergeBase, ErrNoMergeBase},
 	}
 	for _, tc := range cases {
 		exec := &fakeExecutor{t: t, prepare: exitPrepare(t, tc.code, "")}
@@ -149,6 +150,7 @@ func TestRun_InvalidRequestRunsNothing(t *testing.T) {
 func TestRun_DependencyFailureIsNonFatal(t *testing.T) {
 	fixture := defaultPrepareFixture()
 	fixture.deps = map[string]string{"go": "failed", "npm": "skipped"}
+	fixture.headFiles["yarn.lock"] = "# yarn lockfile v1\n"
 	exec := newExecutor(t, fixture, map[string]stageHandler{stageGeneralist: answer(t)})
 	paths := testPaths(t, t.TempDir())
 
@@ -159,11 +161,14 @@ func TestRun_DependencyFailureIsNonFatal(t *testing.T) {
 	var prep Prepared
 	require.NoError(t, json.Unmarshal(readTestFile(t, paths.OutHost, prepareFileName), &prep))
 	assert.Equal(t, []DependencyStatus{
-		{Ecosystem: "go", Status: "failed", Log: "deps/go.log"},
-		{Ecosystem: "npm", Status: "skipped", Log: "deps/npm.log"},
+		{Ecosystem: "go", Status: DependencyFailed, Log: "deps/go.log"},
+		{Ecosystem: "npm", Status: DependencySkipped, Reason: SkipToolMissing},
+		{Ecosystem: "yarn", Status: DependencySkipped, Reason: SkipRunsRepositoryCode},
 	}, prep.Dependencies)
 	assert.Equal(t, prep.Dependencies, res.Summary.Dependencies)
-	assert.Contains(t, string(readTestFile(t, paths.ReviewHost, contextFile)), "| go | failed | `deps/go.log` |")
+	stageContext := string(readTestFile(t, paths.ReviewHost, contextFile))
+	assert.Contains(t, stageContext, "| go | failed | `deps/go.log` |")
+	assert.Contains(t, stageContext, "| yarn | skipped (runs_repository_code) | none |")
 }
 
 func TestRun_AllFindersFail_ExitCode1(t *testing.T) {

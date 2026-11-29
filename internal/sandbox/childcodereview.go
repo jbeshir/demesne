@@ -44,7 +44,8 @@ func childCodeReviewTool() mcp.Tool {
 		mcp.WithString(childParamMode,
 			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; "+
 				"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected "+
-				"lenses, clustering and a refute verifier per cluster)."),
+				"lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code "+
+				"sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."),
 			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard), string(codereview.ModeDeep)),
 		),
 		mcp.WithString(childParamModel, mcp.Description(childCodeReviewModelDescription)),

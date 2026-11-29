@@ -55,12 +55,10 @@ func inputDigest(spec stageSpec, contextDigest string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// checkpoint is one completed stage's saved output.
+// checkpoint is one completed stage's saved output, in <stage id>.json.
 type checkpoint struct {
-	StageID     string           `json:"stage_id"`
-	Model       agents.ModelName `json:"model"`
-	InputDigest string           `json:"input_digest"`
-	Output      json.RawMessage  `json:"output"`
+	InputDigest string          `json:"input_digest"`
+	Output      json.RawMessage `json:"output"`
 }
 
 // checkpointStore is one review's checkpoint directory on the host.
@@ -89,14 +87,14 @@ func (s checkpointStore) load(id, digest string) (json.RawMessage, bool) {
 	return c.Output, true
 }
 
-// save writes c atomically (temp file, then rename), so a concurrent or
+// save writes stage id's checkpoint c atomically (temp file, then rename), so a concurrent or
 // interrupted run never sees a partial checkpoint.
-func (s checkpointStore) save(c checkpoint) error {
+func (s checkpointStore) save(id string, c checkpoint) error {
 	data, err := json.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode checkpoint: %w", err)
 	}
-	name := c.StageID + ".json"
+	name := id + ".json"
 	tmp := name + ".tmp-" + rand.Text()
 	if err := s.root.WriteFile(tmp, data, filePerm); err != nil {
 		return fmt.Errorf("write checkpoint: %w", err)

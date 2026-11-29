@@ -113,21 +113,29 @@ func TestExternalSymbols_ManifestChanges(t *testing.T) {
 		testHeadGoMod:           "module m\n\nrequire (\n\ta.com/x v1.1.0\n\tc.com/z v0.1.0\n)\n",
 		"base/package.json":     `{"dependencies": {"left-pad": "1.0.0"}}`,
 		"head/web/package.json": `{"devDependencies": {"vite": "^5.0.0"}}`,
+		"base/package-lock.json": `{"lockfileVersion": 3, "packages": {"": {"version": "1.0.0"}, ` +
+			`"node_modules/react": {"version": "18.2.0"}, "node_modules/left-pad": {"version": "1.0.0"}}}`,
+		"head/package-lock.json": `{"lockfileVersion": 3, "packages": {"": {"version": "1.0.1"}, ` +
+			`"node_modules/react": {"version": "18.3.1"}, "node_modules/left-pad": {"version": "1.0.0"}}}`,
 	})
 
-	got := externalSymbols(review, []string{goModName, packageJSON, "web/package.json"})
+	got := externalSymbols(review, []string{goModName, packageJSON, "web/package.json", packageLock, "web/yarn.lock"})
 	assert.Equal(t, []ManifestChange{
 		{File: goModName, Name: "a.com/x", Before: "v1.0.0", After: "v1.1.0"},
 		{File: goModName, Name: "b.com/y", Before: "v1.0.0"},
 		{File: goModName, Name: "c.com/z", After: "v0.1.0"},
 		{File: "package.json", Name: "left-pad", Before: "1.0.0"},
 		{File: "web/package.json", Name: "vite", After: "^5.0.0"},
+		{File: packageLock, Name: "react", Before: "18.2.0", After: "18.3.1"},
 	}, got.ManifestChanges)
+	assert.Equal(t, []string{packageLock, "web/yarn.lock"}, got.ChangedLockfiles)
 }
 
 func TestExternalSymbols_NothingExternal(t *testing.T) {
 	got := externalSymbols(reviewRoot(t, map[string]string{"head/README.md": "hi"}), []string{"README.md"})
-	assert.Equal(t, ExternalSymbols{Go: []GoImport{}, Node: []NodePackage{}, ManifestChanges: []ManifestChange{}}, got)
+	assert.Equal(t, ExternalSymbols{
+		Go: []GoImport{}, Node: []NodePackage{}, ManifestChanges: []ManifestChange{}, ChangedLockfiles: []string{},
+	}, got)
 }
 
 func TestExternalSymbols_SymlinkOutsideReviewNotFollowed(t *testing.T) {

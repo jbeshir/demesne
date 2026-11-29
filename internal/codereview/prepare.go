@@ -16,6 +16,7 @@ var (
 	ErrHeadNotFound = errors.New("head revision not found in repository")
 	ErrBaseNotFound = errors.New("base revision not found in repository")
 	ErrBaseRequired = errors.New("no default branch (origin/HEAD, main, master) resolves; pass `base`")
+	ErrNoMergeBase  = errors.New("head shares no history with the default branch; pass `base`")
 )
 
 // Exit codes of prepare.sh.
@@ -23,6 +24,7 @@ const (
 	prepareExitHeadNotFound = 10
 	prepareExitBaseNotFound = 11
 	prepareExitBaseRequired = 12
+	prepareExitNoMergeBase  = 14
 )
 
 // prepareStderrLimit bounds how much of the prepare script's stderr a
@@ -56,12 +58,37 @@ type Prepared struct {
 	ExternalSymbols ExternalSymbols   `json:"external_symbols"`
 }
 
+// DependencyState is how one ecosystem's dependency resolution ended.
+type DependencyState string
+
+// Dependency resolution states.
+const (
+	DependencyOK      DependencyState = "ok"
+	DependencyFailed  DependencyState = "failed"
+	DependencySkipped DependencyState = "skipped"
+)
+
+// SkipReason is why an ecosystem with a lockfile was not resolved.
+type SkipReason string
+
+// Skip reasons.
+const (
+	// SkipToolMissing: the review image has no tool for the ecosystem.
+	SkipToolMissing SkipReason = "tool_missing"
+	// SkipRunsRepositoryCode: the package manager loads code the repository
+	// controls (pnpm's .pnpmfile.cjs, yarn's yarn-path, yarnPath and
+	// plugins), so prepare never runs it.
+	SkipRunsRepositoryCode SkipReason = "runs_repository_code"
+)
+
 // DependencyStatus is one ecosystem's dependency resolution.
 type DependencyStatus struct {
-	Ecosystem string `json:"ecosystem"`
-	// Status is ok, failed, or skipped (lockfile present, tool missing).
-	Status string `json:"status"`
-	Log    string `json:"log"`
+	Ecosystem string          `json:"ecosystem"`
+	Status    DependencyState `json:"status"`
+	// Reason is set when Status is skipped.
+	Reason SkipReason `json:"reason,omitempty"`
+	// Log is the resolution's log, absent when it was skipped.
+	Log string `json:"log,omitempty"`
 }
 
 // InstructionsFile records whether the requested review rules exist at head.
@@ -70,9 +97,16 @@ type InstructionsFile struct {
 	Found bool   `json:"found"`
 }
 
-// dependencyEcosystems are the ecosystems prepare.sh may resolve, in the
+// resolvedEcosystems are the ecosystems prepare.sh may resolve, in the
 // order it tries them.
-var dependencyEcosystems = []string{"go", "npm", "pnpm", "yarn"}
+var resolvedEcosystems = []string{"go", "npm"}
+
+// unresolvedEcosystems are the ecosystems prepare never resolves, by the
+// lockfile that marks them (SkipRunsRepositoryCode).
+var unresolvedEcosystems = []struct{ ecosystem, lockfile string }{
+	{"pnpm", "pnpm-lock.yaml"},
+	{"yarn", "yarn.lock"},
+}
 
 // Review-directory files written by prepare.sh or the host after it.
 const (
@@ -133,6 +167,8 @@ func prepareFailure(out *os.Root, code int) error {
 		return ErrBaseNotFound
 	case prepareExitBaseRequired:
 		return ErrBaseRequired
+	case prepareExitNoMergeBase:
+		return ErrNoMergeBase
 	}
 	stderr := readOrNil(out, prepareErrName)
 	if len(stderr) > prepareStderrLimit {
@@ -170,21 +206,39 @@ func assemblePrepare(review *os.Root, instructions string, references []string) 
 }
 
 // dependencyStatuses reads deps/<ecosystem>.status for each ecosystem
-// prepare.sh attempted (those whose lockfile or manifest exists).
+// prepare.sh attempted (those whose lockfile or manifest exists), then
+// adds the ecosystems it never resolves whose lockfile is at head.
 func dependencyStatuses(review *os.Root) []DependencyStatus {
 	statuses := []DependencyStatus{}
-	for _, eco := range dependencyEcosystems {
+	for _, eco := range resolvedEcosystems {
 		data := readOrNil(review, path.Join(depsDir, eco+".status"))
 		if data == nil {
 			continue
 		}
-		statuses = append(statuses, DependencyStatus{
-			Ecosystem: eco,
-			Status:    strings.TrimSpace(string(data)),
-			Log:       path.Join(depsDir, eco+".log"),
-		})
+		statuses = append(statuses, scriptDependencyStatus(eco, strings.TrimSpace(string(data))))
+	}
+	for _, u := range unresolvedEcosystems {
+		if existsAtHead(review, u.lockfile) {
+			statuses = append(statuses, DependencyStatus{
+				Ecosystem: u.ecosystem, Status: DependencySkipped, Reason: SkipRunsRepositoryCode,
+			})
+		}
 	}
 	return statuses
+}
+
+// scriptDependencyStatus maps the status prepare.sh wrote (ok, failed, or
+// skipped when the tool is missing) to eco's DependencyStatus; anything
+// else counts as failed.
+func scriptDependencyStatus(eco, status string) DependencyStatus {
+	state := DependencyState(status)
+	if state == DependencySkipped {
+		return DependencyStatus{Ecosystem: eco, Status: DependencySkipped, Reason: SkipToolMissing}
+	}
+	if state != DependencyOK {
+		state = DependencyFailed
+	}
+	return DependencyStatus{Ecosystem: eco, Status: state, Log: path.Join(depsDir, eco+".log")}
 }
 
 // instructionsFile checks the requested instructions path at head; nil
@@ -211,4 +265,13 @@ func writePrepared(dirs reviewDirs, prep Prepared) (preparation, error) {
 	}
 	sum := sha256.Sum256([]byte(stageContext))
 	return preparation{Prepared: prep, contextDigest: hex.EncodeToString(sum[:])}, nil
+}
+
+// outcome is the status for people and stages: the state, and the reason
+// when skipped.
+func (d DependencyStatus) outcome() string {
+	if d.Reason == "" {
+		return string(d.Status)
+	}
+	return fmt.Sprintf("%s (%s)", d.Status, d.Reason)
 }

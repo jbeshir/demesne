@@ -29,8 +29,9 @@ func (a codexAgent) StructuredCommand(req agents.StructuredRequest) []string {
 
 // StructuredOutput returns the last agent message of a Codex --json
 // transcript, which --output-schema makes the schema answer. A turn.failed
-// event after that message (or with none at all) is a failed run; a resume
-// after a usage-limit failure appends a later message that supersedes it.
+// event after that message (or with none at all) is a failed run; the
+// wrapper's retry after a usage-limit failure appends a later message that
+// supersedes it.
 func (codexAgent) StructuredOutput(transcript []byte) (json.RawMessage, error) {
 	var message string
 	var failure string

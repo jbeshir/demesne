@@ -31,7 +31,7 @@ func renderMarkdown(findings []Finding, s Summary) string {
 			len(refs.Files), len(refs.MissingFiles), len(refs.URLs))
 	}
 	for _, d := range s.Dependencies {
-		fmt.Fprintf(&b, "- Dependencies (%s): %s\n", d.Ecosystem, d.Status)
+		fmt.Fprintf(&b, "- Dependencies (%s): %s\n", d.Ecosystem, d.outcome())
 	}
 	b.WriteString("\n")
 
@@ -67,8 +67,7 @@ func writeFindingSection(b *strings.Builder, title string, findings []Finding, k
 			f.Path, f.LineStart, f.LineEnd, f.Category, f.Confidence, strings.Join(f.Finders, ", "))
 		fmt.Fprintf(b, "**Trigger.** %s\n\n**Evidence.** %s\n\n", f.Trigger, f.Evidence)
 		if v := f.Verdict; v != nil {
-			fmt.Fprintf(b, "**Verifier.** %s (%s, confidence %.2f): %s\n\n",
-				v.Verdict, v.Reason, v.Confidence, v.Evidence)
+			fmt.Fprintf(b, "**Verifier.** %s (%s): %s\n\n", v.Verdict, v.Reason, v.Evidence)
 		}
 	}
 }

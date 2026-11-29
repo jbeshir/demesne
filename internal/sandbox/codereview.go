@@ -260,9 +260,10 @@ type sandboxExecutor struct {
 	sandbox launchedSandbox
 }
 
-// Run implements codereview.Executor.
+// Run implements codereview.Executor. Only invocations asking for agent
+// credentials carry the agent's environment.
 func (e sandboxExecutor) Run(ctx context.Context, inv codereview.Invocation) (int, error) {
-	code, err := e.sandbox.run(ctx, invocationCommand(inv))
+	code, err := e.sandbox.runWith(ctx, invocationCommand(inv), inv.AgentCredentials)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return 0, ctxErr
 	}

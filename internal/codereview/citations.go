@@ -16,10 +16,11 @@ import (
 var (
 	citedURL = regexp.MustCompile("https?://[^\\s<>\"'`()\\[\\]]+")
 	// citedDependency is module@version/path:line[-line], e.g.
-	// golang.org/x/mod@v0.41.0/modfile/rule.go:120 or
-	// @types/node@20.1.0/fs.d.ts:5.
+	// golang.org/x/mod@v0.41.0/modfile/rule.go:120,
+	// github.com/!burnt!sushi/toml@v1.3.2/decode.go:10 (module-cache escaped)
+	// or @types/node@20.1.0/fs.d.ts:5.
 	citedDependency = regexp.MustCompile(
-		`(@?[\w.~-]+(?:/[\w.~-]+)*)@(v?\d[\w.+-]*)/([\w.~/@+-]+):(\d+)(?:-(\d+))?`)
+		`(@?[\w.~!-]+(?:/[\w.~!-]+)*)@(v?\d[\w.+!-]*)/([\w.~/@+-]+):(\d+)(?:-(\d+))?`)
 	// citedLocal is path:line[-line] in the repository: head (bare, or
 	// head/...) or base/....
 	citedLocal = regexp.MustCompile(`([\w.~/@+-]+):(\d+)(?:-(\d+))?`)
@@ -41,10 +42,13 @@ type citationReport struct {
 }
 
 // grounded reports whether the evidence cites a source for a claim about
-// external behaviour: a URL, or a resolvable dependency or reference
-// location.
-func (c citationReport) grounded() bool {
-	return len(c.URLs)+len(c.External) > 0
+// external behaviour: a resolvable dependency or reference location, or one
+// of the review's referenceURLs. Any other URL comes from model memory
+// (stages have no web access), so it grounds nothing.
+func (c citationReport) grounded(referenceURLs []string) bool {
+	return len(c.External) > 0 || slices.ContainsFunc(c.URLs, func(u string) bool {
+		return slices.Contains(referenceURLs, u)
+	})
 }
 
 // checkCitations finds the URLs, dependency locations and repository
@@ -114,15 +118,15 @@ func resolveLocalCitation(p string) (file, repoPath string, ok bool) {
 
 // resolveDependencyCitation maps module@version/file to the review
 // directory: the Go module cache entry, else the installed node package of
-// that version. A gomodcache/ prefix (the review-directory path) is
-// accepted.
+// that version. A gomodcache/ prefix (the review-directory path) and the
+// module cache's escaped form (!x for X) are accepted.
 func resolveDependencyCitation(review *os.Root, mod, version, file string) (string, bool) {
 	mod = strings.TrimPrefix(mod, goModCacheDir+"/")
 	if !isRepoRelativePath(strings.TrimPrefix(mod, "@")) || !isRepoRelativePath(file) {
 		return "", false
 	}
-	if module.CheckPath(mod) == nil {
-		goFile := path.Join(moduleCacheDir(module.Version{Path: mod, Version: version}), file)
+	if goMod, ok := unescapeModuleVersion(mod, version); ok {
+		goFile := path.Join(moduleCacheDir(goMod), file)
 		if _, err := review.Stat(goFile); err == nil {
 			return goFile, true
 		}
@@ -132,6 +136,19 @@ func resolveDependencyCitation(review *os.Root, mod, version, file string) (stri
 		return "", false
 	}
 	return path.Join(pkg.SourceDir, file), true
+}
+
+// unescapeModuleVersion reads a cited Go module and version, either as
+// written in go.mod or in the module cache's escaped form; ok is false
+// when it is not a valid module path.
+func unescapeModuleVersion(mod, version string) (module.Version, bool) {
+	if unescaped, err := module.UnescapePath(mod); err == nil {
+		mod = unescaped
+	}
+	if unescaped, err := module.UnescapeVersion(version); err == nil {
+		version = unescaped
+	}
+	return module.Version{Path: mod, Version: version}, module.CheckPath(mod) == nil
 }
 
 // lineRangeExists reports whether file (review-relative) is a regular file

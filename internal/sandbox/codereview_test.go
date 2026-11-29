@@ -168,3 +168,9 @@ func TestRunAgent_RejectsBlankPrompt(t *testing.T) {
 	_, err := r.runAgent(context.Background(), internalAgentSpec{prompt: " \n\t", tool: ToolSandboxAgent})
 	require.EqualError(t, err, "prompt is required")
 }
+
+func TestLaunchedSandbox_EnvForCarriesAgentEnvOnlyWhenAsked(t *testing.T) {
+	sb := launchedSandbox{env: map[string]string{"AGENT_TOKEN": "synthetic"}}
+	assert.Equal(t, sb.env, sb.envFor(true))
+	assert.Nil(t, sb.envFor(false))
+}

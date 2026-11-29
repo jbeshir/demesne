@@ -13,7 +13,7 @@ func TestCheckpointStore_RoundTripAndDigestMismatchIsMiss(t *testing.T) {
 	require.NoError(t, err)
 	defer store.close()
 	output := json.RawMessage(`{"findings":[]}`)
-	require.NoError(t, store.save(checkpoint{StageID: stageGeneralist, Model: testCheap, InputDigest: "d1", Output: output}))
+	require.NoError(t, store.save(stageGeneralist, checkpoint{InputDigest: "d1", Output: output}))
 
 	got, ok := store.load(stageGeneralist, "d1")
 	require.True(t, ok)

@@ -49,7 +49,11 @@ func writeDependencySection(b *strings.Builder, deps []DependencyStatus) {
 	}
 	b.WriteString("| Ecosystem | Status | Log |\n|---|---|---|\n")
 	for _, d := range deps {
-		fmt.Fprintf(b, "| %s | %s | `%s` |\n", d.Ecosystem, d.Status, d.Log)
+		logCell := "none"
+		if d.Log != "" {
+			logCell = "`" + d.Log + "`"
+		}
+		fmt.Fprintf(b, "| %s | %s | %s |\n", d.Ecosystem, d.outcome(), logCell)
 	}
 	b.WriteString("\nWhere a status is not `ok`, dependency source may be missing; the corresponding " +
 		"`installed` flags below say what is readable.\n\n")
@@ -57,9 +61,9 @@ func writeDependencySection(b *strings.Builder, deps []DependencyStatus) {
 
 func writeSymbolsSection(b *strings.Builder, s ExternalSymbols) {
 	b.WriteString("## External symbols touched by the change\n\n")
-	if len(s.Go)+len(s.Node)+len(s.ManifestChanges) == 0 {
+	if len(s.Go)+len(s.Node)+len(s.ManifestChanges)+len(s.ChangedLockfiles) == 0 {
 		b.WriteString("None: the changed files import nothing from outside the repository and no " +
-			"dependency manifest entry changed.\n")
+			"dependency manifest entry or lockfile changed.\n")
 		return
 	}
 	if len(s.Go) > 0 {
@@ -84,6 +88,7 @@ func writeSymbolsSection(b *strings.Builder, s ExternalSymbols) {
 		}
 		b.WriteString("```\n\n")
 	}
+	writeCodeList(b, "Changed lockfiles (see `pr.diff` for the locked versions that changed):", s.ChangedLockfiles)
 }
 
 func installedNote(installed bool) string {

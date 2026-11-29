@@ -2,6 +2,7 @@ package codereview
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,15 +16,17 @@ import (
 )
 
 const (
-	testSumSource = "package sum\n\nfunc Sum(xs []int) int {\n\tfor i := 1; i <= len(xs); i++ {\n\t}\n\treturn 0\n}\n"
-	testModFile   = "gomodcache/golang.org/x/mod@v0.41.0/modfile/rule.go"
-	testModCite   = "golang.org/x/mod@v0.41.0/modfile/rule.go:2"
-	testLensLogic = "logic"
-	stageLogic    = lensStagePrefix + testLensLogic
-	testRefFile   = "docs/api.md"
-	testCandA     = "g#1"
-	testCandB     = "g#2"
-	stageVerifyC1 = verifyStagePrefix + "c1"
+	testSumSource      = "package sum\n\nfunc Sum(xs []int) int {\n\tfor i := 1; i <= len(xs); i++ {\n\t}\n\treturn 0\n}\n"
+	testModFile        = "gomodcache/golang.org/x/mod@v0.41.0/modfile/rule.go"
+	testModCite        = "golang.org/x/mod@v0.41.0/modfile/rule.go:2"
+	testLensLogic      = "logic"
+	stageLogic         = lensStagePrefix + testLensLogic
+	testRefFile        = "docs/api.md"
+	testEscapedModFile = "gomodcache/github.com/!burnt!sushi/toml@v1.3.2/decode.go"
+	testRefURL         = "https://example.com/spec"
+	testCandA          = "g#1"
+	testCandB          = "g#2"
+	stageVerifyC1      = verifyStagePrefix + "c1"
 )
 
 // deepFixture has a seven-line sum.go and one module-cache file.
@@ -165,7 +168,7 @@ func TestRun_Deep_ClustersAndVerifies(t *testing.T) {
 	assert.InDelta(t, 0.8, f.Confidence, 1e-9)
 	assert.Equal(t, sampleCandidate().Evidence, f.Evidence, "the highest-confidence member's evidence")
 	assert.Equal(t, []string{stageLogic + "#1", testCandidateID}, f.Finders)
-	assert.Equal(t, &Verdict{Verdict: verdictKeep, Reason: "real", Confidence: 0.8, Evidence: "ok"}, f.Verdict)
+	assert.Equal(t, &Verdict{Verdict: verdictKeep, Reason: "real", Evidence: "ok"}, f.Verdict)
 
 	var input []clusterCandidate
 	require.NoError(t, json.Unmarshal(readTestFile(t, paths.ReviewHost, "inputs/cluster.json"), &input))
@@ -422,6 +425,7 @@ func citationRoot(t *testing.T) *os.Root {
 		"head/node_modules/react/index.js":           "module.exports = {};\n",
 		"head/node_modules/@types/node/fs.d.ts":      "export {};\n",
 		"head/node_modules/@types/node/package.json": `{"version": "20.1.0"}`,
+		testEscapedModFile:                           "package toml\n\nfunc Decode() {}\n",
 	} {
 		writeTestFile(t, filepath.Join(dir, name), data)
 	}
@@ -443,7 +447,7 @@ func TestCheckCitations_ResolvesHeadBaseModcache(t *testing.T) {
 	assert.ElementsMatch(t, []string{testModCite, "react@18.2.0/index.js:1", "@types/node@20.1.0/fs.d.ts:1",
 		"docs/api.md:2"}, report.External)
 	assert.Equal(t, []string{"https://go.dev/ref/spec"}, report.URLs)
-	assert.True(t, report.grounded())
+	assert.True(t, report.grounded(nil))
 }
 
 func TestCheckCitations_LineBeyondEOFUnresolved(t *testing.T) {
@@ -451,7 +455,7 @@ func TestCheckCitations_LineBeyondEOFUnresolved(t *testing.T) {
 		"react@17.0.0/index.js:1, missing.go:1", nil)
 	assert.Empty(t, report.Resolved)
 	assert.Len(t, report.Unresolved, 6)
-	assert.False(t, report.grounded())
+	assert.False(t, report.grounded(nil))
 }
 
 func TestCheckCitations_TraversalRejected(t *testing.T) {
@@ -465,7 +469,7 @@ func TestCheckCitations_IgnoresProse(t *testing.T) {
 	report := checkCitations(citationRoot(t), "at step:2 the ratio is 3:1; see sum.go:4", nil)
 	assert.Equal(t, []string{"sum.go:4"}, report.Resolved)
 	assert.Empty(t, report.Unresolved)
-	assert.False(t, report.grounded(), "a repository citation does not ground an external claim")
+	assert.False(t, report.grounded(nil), "a repository citation does not ground an external claim")
 }
 
 func TestDecodeVerdict_RejectsOutOfRange(t *testing.T) {
@@ -540,4 +544,77 @@ func TestPrompts_DeepStagesNameTheirInputs(t *testing.T) {
 	assert.Contains(t, prompt, "REVIEW_DIR/inputs/verify-c1.json")
 	assert.True(t, slices.Contains(verify[0].Reads, contextFile))
 	assert.Contains(t, prompt, "/r/prompts/verifier_refute.md")
+}
+
+func TestCheckCitations_ResolvesEscapedModuleCachePaths(t *testing.T) {
+	for _, cite := range []string{
+		"github.com/BurntSushi/toml@v1.3.2/decode.go:3",
+		"github.com/!burnt!sushi/toml@v1.3.2/decode.go:3",
+		"gomodcache/github.com/!burnt!sushi/toml@v1.3.2/decode.go:1-3",
+	} {
+		report := checkCitations(citationRoot(t), "see "+cite, nil)
+		assert.Equal(t, []string{cite}, report.Resolved, cite)
+		assert.Equal(t, []string{cite}, report.External, cite)
+	}
+}
+
+func TestCitationReport_OnlyReferenceURLsGround(t *testing.T) {
+	report := checkCitations(citationRoot(t), "per "+testRefURL+" and https://pkg.go.dev/made/up", nil)
+	assert.False(t, report.grounded(nil), "a URL from model memory grounds nothing")
+	assert.False(t, report.grounded([]string{"https://other.example/doc"}))
+	assert.True(t, report.grounded([]string{testRefURL}))
+}
+
+func TestScreenCitations_GroundingRuleFollowsTheIntegrationStage(t *testing.T) {
+	ungrounded := sampleCandidate()
+	ungrounded.Category, ungrounded.Evidence = "api-misuse", "sum.go:4 calls modfile.Parse wrongly"
+	fromURL := ungrounded
+	fromURL.Evidence = "sum.go:4 contradicts " + testRefURL
+	integration := lensStagePrefix + lensIntegration
+	generalistOnIntegration := ungrounded
+	generalistOnIntegration.Category = lensIntegration
+	cands := []candidate{
+		{ID: integration + "#1", Stage: integration, candidateFinding: ungrounded},
+		{ID: integration + "#2", Stage: integration, candidateFinding: fromURL},
+		{ID: testCandidateID, Stage: stageGeneralist, candidateFinding: generalistOnIntegration},
+	}
+
+	kept, dropped := screenCitations(citationRoot(t), cands, References{URLs: []string{testRefURL}})
+	require.Len(t, dropped, 1)
+	assert.Equal(t, dropUngrounded, dropped[0].Reason)
+	require.Len(t, kept, 2)
+	assert.Equal(t, []string{integration + "#2", testCandidateID}, []string{kept[0].ID, kept[1].ID})
+}
+
+func TestCapVerification_KeepsHighestRankedInClusterOrder(t *testing.T) {
+	clusters := make([]cluster, verifyBudget+2)
+	for i := range clusters {
+		c := sampleCandidate()
+		c.Title, c.Confidence = fmt.Sprintf("issue %d", i), 0.9
+		if i == 0 || i == 5 {
+			c.Confidence = 0.2 // the two lowest-ranked clusters
+		}
+		clusters[i] = cluster{
+			CID: fmt.Sprintf("c%d", i+1), Title: c.Title, Path: c.Path, LineStart: c.LineStart, Kind: c.Kind,
+			Members: []candidate{{
+				ID: fmt.Sprintf("%s#%d", stageGeneralist, i+1), Stage: stageGeneralist, candidateFinding: c,
+			}},
+		}
+	}
+
+	kept, over := capVerification(clusters)
+	require.Len(t, kept, verifyBudget)
+	assert.Equal(t, "c2", kept[0].CID)
+	assert.Equal(t, "c5", kept[3].CID)
+	assert.Equal(t, "c7", kept[4].CID)
+	require.Len(t, over, 2)
+	assert.Equal(t, []string{"issue 0", "issue 5"}, []string{over[0].Title, over[1].Title})
+	assert.Equal(t, dropOverBudget, over[0].Reason)
+}
+
+func TestCapVerification_WithinBudgetUnchanged(t *testing.T) {
+	clusters := []cluster{{CID: "c1", Members: []candidate{{ID: testCandidateID, candidateFinding: sampleCandidate()}}}}
+	kept, over := capVerification(clusters)
+	assert.Equal(t, clusters, kept)
+	assert.Empty(t, over)
 }

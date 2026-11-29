@@ -245,16 +245,19 @@ func mergeGroup(group []candidate) Finding {
 // severe first), confidence (highest first), path and line.
 func rankFindings(findings []Finding) []Finding {
 	ranked := slices.Clone(findings)
-	slices.SortStableFunc(ranked, func(a, b Finding) int {
-		return cmp.Or(
-			cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)),
-			cmp.Compare(a.Severity, b.Severity),
-			cmp.Compare(b.Confidence, a.Confidence),
-			cmp.Compare(a.Path, b.Path),
-			cmp.Compare(a.LineStart, b.LineStart),
-		)
-	})
+	slices.SortStableFunc(ranked, compareFindingRank)
 	return ranked
+}
+
+// compareFindingRank orders a before b when a ranks higher in a report.
+func compareFindingRank(a, b Finding) int {
+	return cmp.Or(
+		cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)),
+		cmp.Compare(a.Severity, b.Severity),
+		cmp.Compare(b.Confidence, a.Confidence),
+		cmp.Compare(a.Path, b.Path),
+		cmp.Compare(a.LineStart, b.LineStart),
+	)
 }
 
 func kindRank(kind string) int {

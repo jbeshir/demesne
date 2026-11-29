@@ -14,22 +14,27 @@ import (
 
 // launchedSandbox is an agent sandbox whose sidecar proxy is running.
 // env is the agent's environment (agents.Agent.EnvVars with the sandbox's
-// fake token), which every command run in the sandbox carries so its
-// model calls go through the vendor proxy and count towards the run's
-// usage.
+// fake token), which agent commands carry so their model calls go through
+// the vendor proxy and count towards the run's usage.
 type launchedSandbox struct {
 	sb  *opensandbox.Sandbox
 	env map[string]string
 }
 
-// run runs command with /bin/sh -c from /workspace and returns its exit
+// run runs command with the agent's environment; see runWith.
+func (s launchedSandbox) run(ctx context.Context, command string) (*int, error) {
+	return s.runWith(ctx, command, true)
+}
+
+// runWith runs command with /bin/sh -c from /workspace, carrying the
+// agent's environment only when agentEnv is set, and returns its exit
 // code, which is nil when the sandbox reported none. Safe for concurrent
 // use.
-func (s launchedSandbox) run(ctx context.Context, command string) (*int, error) {
+func (s launchedSandbox) runWith(ctx context.Context, command string, agentEnv bool) (*int, error) {
 	exec, err := s.sb.RunCommandWithOpts(ctx, opensandbox.RunCommandRequest{
 		Command: command,
 		Cwd:     mountWorkspace,
-		Envs:    s.env,
+		Envs:    s.envFor(agentEnv),
 		// Timeout is in milliseconds per SDK api/execd/gen.go; sibling
 		// SandboxCreateOptions.TimeoutSeconds is seconds (units differ).
 		Timeout: commandTimeout.Milliseconds(),
@@ -38,6 +43,15 @@ func (s launchedSandbox) run(ctx context.Context, command string) (*int, error) 
 		return nil, err
 	}
 	return exec.ExitCode, nil
+}
+
+// envFor is a command's environment: the agent's, or nothing beyond the
+// sandbox's own.
+func (s launchedSandbox) envFor(agentEnv bool) map[string]string {
+	if !agentEnv {
+		return nil
+	}
+	return s.env
 }
 
 // launchAgentSandbox writes the agent CLI config, creates the sandbox from

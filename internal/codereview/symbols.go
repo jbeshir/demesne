@@ -21,6 +21,10 @@ type ExternalSymbols struct {
 	Go              []GoImport       `json:"go"`
 	Node            []NodePackage    `json:"node"`
 	ManifestChanges []ManifestChange `json:"manifest_changes"`
+	// ChangedLockfiles are the changed lockfiles (package-lock.json,
+	// yarn.lock, pnpm-lock.yaml, go.sum); package-lock.json version changes
+	// are also in ManifestChanges.
+	ChangedLockfiles []string `json:"changed_lockfiles"`
 }
 
 // GoImport is a non-stdlib import from another module, mapped to the
@@ -46,7 +50,7 @@ type NodePackage struct {
 }
 
 // ManifestChange is a dependency entry that differs between the base and
-// head versions of a go.mod or package.json. Before is empty for an added
+// head versions of a go.mod, package.json or package-lock.json. Before is empty for an added
 // entry and After for a removed one.
 type ManifestChange struct {
 	File   string `json:"file"`
@@ -63,6 +67,7 @@ const (
 	nodeModules    = "node_modules"
 	goModName      = "go.mod"
 	packageJSON    = "package.json"
+	packageLock    = "package-lock.json"
 	goSourceSuffix = ".go"
 )
 
@@ -79,9 +84,10 @@ var nodeSpecifier = regexp.MustCompile(
 // through the root (missing, or a symlink escaping it) counts as absent.
 func externalSymbols(review *os.Root, changed []string) ExternalSymbols {
 	return ExternalSymbols{
-		Go:              goExternalImports(review, changed),
-		Node:            nodeExternalPackages(review, changed),
-		ManifestChanges: manifestChanges(review, changed),
+		Go:               goExternalImports(review, changed),
+		Node:             nodeExternalPackages(review, changed),
+		ManifestChanges:  manifestChanges(review, changed),
+		ChangedLockfiles: changedLockfiles(changed),
 	}
 }
 
@@ -349,6 +355,8 @@ func manifestChanges(review *os.Root, changed []string) []ManifestChange {
 			read = readGoRequires
 		case packageJSON:
 			read = readPackageDeps
+		case packageLock:
+			read = readLockedPackages
 		default:
 			continue
 		}
@@ -375,4 +383,40 @@ func diffDeps(file string, before, after map[string]string) []ManifestChange {
 	}
 	slices.SortFunc(changes, func(x, y ManifestChange) int { return strings.Compare(x.Name, y.Name) })
 	return changes
+}
+
+// lockfileNames are the lockfiles whose changes are reported.
+var lockfileNames = []string{packageLock, "yarn.lock", "pnpm-lock.yaml", "go.sum"}
+
+// changedLockfiles are the changed files that are lockfiles.
+func changedLockfiles(changed []string) []string {
+	lockfiles := []string{}
+	for _, file := range changed {
+		if slices.Contains(lockfileNames, path.Base(file)) {
+			lockfiles = append(lockfiles, file)
+		}
+	}
+	return lockfiles
+}
+
+// readLockedPackages returns install path (node_modules/ trimmed, e.g.
+// "react" or "a/node_modules/b") → version from a package-lock.json's
+// packages map (lockfileVersion 2 and 3). A missing or malformed file, or
+// an older lockfile, locks nothing.
+func readLockedPackages(review *os.Root, name string) map[string]string {
+	locked := map[string]string{}
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	if json.Unmarshal(readOrNil(review, name), &lock) != nil {
+		return locked
+	}
+	for key, pkg := range lock.Packages {
+		if installPath, ok := strings.CutPrefix(key, nodeModules+"/"); ok {
+			locked[installPath] = pkg.Version
+		}
+	}
+	return locked
 }

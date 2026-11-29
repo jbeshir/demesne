@@ -73,7 +73,13 @@ func (f *fakeExecutor) Run(_ context.Context, inv Invocation) (int, error) {
 		}
 	}
 	if inv.Argv[0] == "sh" {
+		if inv.AgentCredentials {
+			f.t.Error("prepare must run without the agent's credentials")
+		}
 		return f.prepare(inv), nil
+	}
+	if !inv.AgentCredentials {
+		f.t.Errorf("stage in %s must run with the agent's credentials", inv.Dir)
 	}
 	f.mu.Lock()
 	f.stageCalls = append(f.stageCalls, inv)

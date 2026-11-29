@@ -18,6 +18,10 @@ type Invocation struct {
 	// streams; the executor creates their parent directories.
 	Stdout string
 	Stderr string
+	// AgentCredentials gives the command the agent's environment (its
+	// sandbox token and proxy settings). Only stages, which run the agent
+	// CLI, need it; prepare runs without it.
+	AgentCredentials bool
 }
 
 // Executor runs commands inside the review sandbox. Implementations must be

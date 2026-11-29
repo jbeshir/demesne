@@ -21,7 +21,9 @@ const jsonFence = "```"
 // StructuredCommand runs claude through the retry wrapper like Command,
 // constrained to read-only built-in tools and a JSON Schema for the final
 // answer. --strict-mcp-config with the run's MCP config keeps MCP tools to
-// whatever the caller wired into it.
+// whatever the caller wired into it. The session is persisted (there is no
+// --no-session-persistence) because the wrapper resumes a usage-limited run
+// with --resume <session id>.
 func (claudeCodeAgent) StructuredCommand(req agents.StructuredRequest) []string {
 	return append(printArgs(req.Prompt, req.Model),
 		"--json-schema", string(req.Schema),

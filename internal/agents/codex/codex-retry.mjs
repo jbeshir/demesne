@@ -2,13 +2,16 @@
 // the wrapper waits for the reset time reported in the failure message — even
 // when that message also carries "Upgrade to Pro"/"purchase more credits" upsell
 // text — and resumes the same thread. When the message has no parseable reset
-// time it falls back to exponential backoff. stdout must stay the verbatim JSONL
-// stream so the caller's transcript is uninterrupted across retries.
+// time it falls back to exponential backoff. A structured run (--output-schema)
+// starts over with a fresh exec instead, because exec resume takes no
+// --output-schema and the resumed answer would be unconstrained. stdout must
+// stay the verbatim JSONL stream so the caller's transcript is uninterrupted
+// across retries.
 //
 // Usage: node codex-retry.mjs <model> <prompt> [--sandbox MODE] [--output-schema FILE] [--config KEY=VALUE]...
 //
 // --sandbox (default danger-full-access) is codex's -s; --output-schema is
-// passed to the first exec; each --config is a codex -c override sent on every
+// passed to every exec of a structured run; each --config is a codex -c override sent on every
 // attempt. A resume carries an explicitly requested sandbox as
 // -c sandbox_mode=..., since exec resume otherwise falls back to config.toml's
 // danger-full-access.
@@ -71,7 +74,7 @@ function firstExecArgs(options) {
     '--json',
     '-s',
     options.sandbox ?? DEFAULT_SANDBOX,
-    ...(options.outputSchema === undefined ? [] : ['--output-schema', options.outputSchema]),
+    ...(isStructured(options) ? ['--output-schema', options.outputSchema] : []),
     '--skip-git-repo-check',
     '-C',
     process.cwd(),
@@ -81,6 +84,18 @@ function firstExecArgs(options) {
     '--',
     prompt,
   ];
+}
+
+// retryExecArgs is the invocation after a usage-limit wait: a structured run
+// starts over (exec resume cannot carry --output-schema), any other run resumes
+// threadId.
+function retryExecArgs(options, threadId) {
+  return isStructured(options) ? firstExecArgs(options) : resumeExecArgs(options, threadId);
+}
+
+// isStructured reports whether the run constrains its answer with a schema.
+function isStructured(options) {
+  return options.outputSchema !== undefined;
 }
 
 // resumeExecArgs continues threadId after a usage-limit wait. An explicit
@@ -399,13 +414,13 @@ async function main() {
       }
     };
 
-    const args = attempt === 1 ? firstExecArgs(options) : resumeExecArgs(options, threadId);
+    const args = attempt === 1 ? firstExecArgs(options) : retryExecArgs(options, threadId);
     rc = await runChild(['codex', ...args], 'ignore', onEvent);
 
     if (signalled || quotaMessage === null) {
       break;
     }
-    if (!threadId) {
+    if (!threadId && !isStructured(options)) {
       log('usage limit hit but no thread_id captured; cannot resume');
       break;
     }
@@ -432,7 +447,8 @@ async function main() {
       break;
     }
 
-    log(`usage limit hit, attempt ${attempt}/${maxAttempts}, sleeping ${wait}s (${reason}), resuming thread ${threadId}`);
+    const next = isStructured(options) ? 'starting over' : `resuming thread ${threadId}`;
+    log(`usage limit hit, attempt ${attempt}/${maxAttempts}, sleeping ${wait}s (${reason}), ${next}`);
     if (!(await sleep(wait))) return;
     totalWaited += wait;
   }

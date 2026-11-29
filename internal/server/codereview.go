@@ -14,18 +14,22 @@ const codeReviewToolDescription = `Review a git change (base..head) in a host re
 
 The repository is mounted read-only at /in/<basename> of one fresh sandbox,
 built from the agent's image plus git and Go. Every review stage is a
-one-shot, read-only agent CLI call (Read/Grep/Glob, no shell, no web) that
+one-shot agent CLI call with read-only tools (no writes, no web) that
 answers in a JSON schema; stages run concurrently in that sandbox through
 the same vendor proxy as sandbox_agent, so cost_usd covers the whole review.
 
-Prepare extracts the head and base trees and the diff, resolves pinned
-dependencies (go mod download; npm/pnpm/yarn with scripts disabled when a
-lockfile exists; failures are recorded, not fatal) so finders can read
-dependency source at the exact versions, and lists the external symbols the
-change touches.
+Prepare checks out the head and base trees and the diff, resolves pinned
+dependencies (go mod download; npm ci with scripts disabled when a
+package-lock.json exists; failures are recorded, not fatal) so finders can
+read dependency source at the exact versions, and lists the external symbols
+the change touches. Prepare runs no repository code and holds no agent
+credentials: pnpm and yarn are never run (their repository config can
+execute repository code), so their lockfiles are recorded as skipped.
 
 Modes:
-  quick     one generalist finder on the provider's cheap tier
+  quick     one generalist finder on the provider's cheap tier (tiers are
+            per provider: claude-code sonnet / opus, codex gpt-6-luna /
+            gpt-6.1-sol)
   standard  (default) the generalist on the strong tier, plus an advisory
             design finder when 'design' is true (the default)
   deep      the standard finders, plus cheap-tier lenses (logic,
@@ -39,7 +43,8 @@ Modes:
 (API docs, specs). Files are read from the head tree; URLs cannot be
 fetched (stages have no web access) and serve as identifiers. In deep mode
 the integration lens grounds external claims in references and dependency
-source only, citing module@version/path:line, a reference file or a URL.
+source only, citing module@version/path:line, a reference file or a
+reference URL; other URLs ground nothing.
 
 Egress is always 'package-managers' (for dependency resolution); 'open' is
 never used, since a repository input plus open egress is the exfiltration
@@ -76,7 +81,8 @@ func codeReviewTool(modelOpt mcp.ToolOption, allowed []string) mcp.Tool {
 		mcp.WithString(paramMode,
 			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; "+
 				"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected "+
-				"lenses, clustering and a refute verifier per cluster)."),
+				"lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code "+
+				"sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."),
 			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard), string(codereview.ModeDeep)),
 		),
 		modelOpt,

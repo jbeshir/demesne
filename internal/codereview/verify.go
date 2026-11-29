@@ -28,10 +28,9 @@ var verdictReasons = []string{
 // Verdict is the refute verifier's assessment of a finding (deep mode).
 type Verdict struct {
 	// Verdict is keep, or unverified when the verifier stage failed.
-	Verdict    string  `json:"verdict"`
-	Reason     string  `json:"reason"`
-	Confidence float64 `json:"confidence"`
-	Evidence   string  `json:"evidence"`
+	Verdict  string `json:"verdict"`
+	Reason   string `json:"reason"`
+	Evidence string `json:"evidence"`
 }
 
 // verdictOutput is a verifier stage's answer (schemas/verdict.json).
@@ -121,7 +120,7 @@ func applyVerdicts(clusters []cluster, verdicts []stageOutcome) ([]Finding, []Dr
 		v, err := verdictOf(verdicts[i])
 		if err != nil {
 			f.Verdict = &Verdict{
-				Verdict: verdictUnverified, Reason: reasonVerifierFailed, Confidence: f.Confidence, Evidence: err.Error(),
+				Verdict: verdictUnverified, Reason: reasonVerifierFailed, Evidence: err.Error(),
 			}
 			findings = append(findings, f)
 			continue
@@ -134,7 +133,7 @@ func applyVerdicts(clusters []cluster, verdicts []stageOutcome) ([]Finding, []Dr
 			continue
 		}
 		f.Severity, f.Confidence = v.Severity, v.Confidence
-		f.Verdict = &Verdict{Verdict: v.Verdict, Reason: v.Reason, Confidence: v.Confidence, Evidence: v.Evidence}
+		f.Verdict = &Verdict{Verdict: v.Verdict, Reason: v.Reason, Evidence: v.Evidence}
 		findings = append(findings, f)
 	}
 	return findings, dropped
@@ -167,4 +166,39 @@ func verdictOf(o stageOutcome) (verdictOutput, error) {
 		return verdictOutput{}, o.Err
 	}
 	return decodeVerdict(o.Output)
+}
+
+// verifyBudget is the most clusters deep mode verifies: twice the defect
+// budget, so refutations still leave a full report while one strong-tier
+// verifier per candidate (e.g. after a failed cluster stage) stays bounded.
+const verifyBudget = 2 * defaultDefectBudget
+
+// capVerification keeps the verifyBudget clusters that rank highest as
+// findings (defects first, then severity and confidence), in cluster
+// order, and drops the rest as over budget.
+func capVerification(clusters []cluster) ([]cluster, []DroppedFinding) {
+	if len(clusters) <= verifyBudget {
+		return clusters, nil
+	}
+	order := make([]int, len(clusters))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return compareFindingRank(clusterFinding(clusters[a]), clusterFinding(clusters[b]))
+	})
+	verified := slices.Sorted(slices.Values(order[:verifyBudget]))
+	kept := make([]cluster, len(verified))
+	for i, idx := range verified {
+		kept[i] = clusters[idx]
+	}
+	var over []DroppedFinding
+	for _, idx := range order[verifyBudget:] {
+		f := clusterFinding(clusters[idx])
+		over = append(over, DroppedFinding{
+			Title: f.Title, Path: f.Path, LineStart: f.LineStart, Reason: dropOverBudget,
+			Detail: "beyond the verification budget", Finders: f.Finders,
+		})
+	}
+	return kept, over
 }

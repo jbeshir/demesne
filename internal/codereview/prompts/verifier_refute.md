@@ -6,7 +6,7 @@ Your job is to try to REFUTE it with concrete evidence from the code. Investigat
 
 - `refuted_by_code`: code that makes the stated trigger impossible or already handles it (a guard, a type constraint, validation elsewhere, a caller that never passes that input). Cite it.
 - `not_introduced`: the problem exists identically in the base version, and the change does not make it newly reachable.
-- `intended`: the behaviour is clearly the intended effect of the change (from the shape of the change or its commit), not a mistake.
+- `intended`: the behaviour is clearly the intended effect of the change (from the shape of the change), not a mistake.
 - `factually_wrong`: the finding misreads the code (wrong function, wrong line, the claimed code does not exist or does not do that).
 - `speculative`: the claim depends on assumptions about inputs, environment or other code that you checked and could not substantiate.
 - `not_actionable`: true, but trivial, purely stylistic, or something no maintainer would change.

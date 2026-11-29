@@ -28,8 +28,9 @@ func (r stageRunner) finderReview(ctx context.Context, finders []stageSpec) revi
 
 // deepReview runs deep mode: the planned finders and the router at once,
 // the lenses the router selects as soon as it answers, then a citation
-// screen, clustering, and one refute verifier per cluster. Refuted
-// clusters are dropped.
+// screen, clustering, and one refute verifier per cluster for the
+// verifyBudget highest-ranked clusters (the rest are dropped as over
+// budget). Refuted clusters are dropped.
 func (r stageRunner) deepReview(
 	ctx context.Context, planned []stageSpec, tiers agents.ModelTiers, refs References,
 ) reviewRun {
@@ -38,10 +39,12 @@ func (r stageRunner) deepReview(
 	stages := slices.Concat(fixed, []stageOutcome{router}, lensOutcomes)
 
 	cands, dropped := screenCandidates(finders, r.progress)
-	cands, uncited := screenCitations(r.review, cands, refs.Files)
+	cands, uncited := screenCitations(r.review, cands, refs)
 	dropped = append(dropped, uncited...)
 
 	clusters, clustering := r.clusterCandidates(ctx, cands, tiers.Cheap)
+	clusters, unverified := capVerification(clusters)
+	dropped = append(dropped, unverified...)
 	verdicts := r.runAll(ctx, verifySpecs(clusters, tiers.Strong))
 	findings, refuted := applyVerdicts(clusters, verdicts)
 	return reviewRun{
@@ -89,20 +92,20 @@ func (r stageRunner) clusterCandidates(
 }
 
 // screenCitations drops candidates whose evidence cites only locations
-// that do not exist, and integration candidates that cite no URL,
-// dependency source or reference file for their external claim.
-func screenCitations(review *os.Root, cands []candidate, referenceFiles []string) ([]candidate, []DroppedFinding) {
+// that do not exist, and the integration lens's candidates that cite no
+// reference (file or URL) or dependency source for their external claim.
+func screenCitations(review *os.Root, cands []candidate, refs References) ([]candidate, []DroppedFinding) {
 	var kept []candidate
 	var dropped []DroppedFinding
 	for _, c := range cands {
-		cites := checkCitations(review, c.Evidence, referenceFiles)
+		cites := checkCitations(review, c.Evidence, refs.Files)
 		switch {
 		case len(cites.Unresolved) > 0 && len(cites.Resolved) == 0:
 			dropped = append(dropped, droppedCandidate(c, dropUnresolvedCitation,
 				"cited locations do not exist: "+strings.Join(cites.Unresolved, ", ")))
-		case c.Category == lensIntegration && !cites.grounded():
+		case c.Stage == lensStagePrefix+lensIntegration && !cites.grounded(refs.URLs):
 			dropped = append(dropped, droppedCandidate(c, dropUngrounded,
-				"cites no URL, module@version/path:line or reference file"))
+				"cites no reference URL or file and no module@version/path:line"))
 		default:
 			kept = append(kept, c)
 		}

@@ -186,8 +186,7 @@ func (r stageRunner) run(ctx context.Context, spec stageSpec) stageOutcome {
 	if err != nil {
 		return r.failed(spec, err)
 	}
-	saved := checkpoint{StageID: spec.ID, Model: spec.Model, InputDigest: digest, Output: output}
-	if err := r.store.save(saved); err != nil {
+	if err := r.store.save(spec.ID, checkpoint{InputDigest: digest, Output: output}); err != nil {
 		r.progress.logf("%s: checkpoint not saved: %v", spec.ID, err)
 	}
 	r.recordOutput(spec.ID, output)
@@ -212,6 +211,8 @@ func (r stageRunner) execute(ctx context.Context, spec stageSpec) (json.RawMessa
 		Argv:   argv,
 		Stdout: path.Join(r.paths.OutSandbox, outDir, transcriptFileName),
 		Stderr: path.Join(r.paths.OutSandbox, outDir, stderrFileName),
+
+		AgentCredentials: true,
 	})
 	if err != nil {
 		return nil, err

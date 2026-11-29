@@ -715,11 +715,17 @@ func TestCodexWrapperScript_FullDateResetParses(t *testing.T) {
 	assert.Contains(t, res.stderr, "reported reset")
 }
 
+// Wrapper options.
+const (
+	optSandbox = "--sandbox"
+	optConfig  = "--config"
+)
+
 // structuredOptions are the wrapper options StructuredCommand passes.
 var structuredOptions = []string{
-	"--sandbox", "read-only",
+	optSandbox, "read-only",
 	"--output-schema", "/s.json",
-	"--config", `web_search="disabled"`,
+	optConfig, `web_search="disabled"`,
 }
 
 func TestWrapperScript_StructuredOptionsForwarded(t *testing.T) {
@@ -734,11 +740,42 @@ func TestWrapperScript_StructuredOptionsForwarded(t *testing.T) {
 	assert.NotContains(t, call, "danger-full-access")
 }
 
-func TestWrapperScript_StructuredResumeUsesConfigSandbox(t *testing.T) {
+// A structured run starts over after a usage-limit wait rather than resuming:
+// exec resume takes no --output-schema, so a resumed answer is unconstrained.
+func TestWrapperScript_StructuredRetryStartsOverWithSchema(t *testing.T) {
 	requireTools(t)
 	res := runCodexWrapperOpts(t, codexWrapperOpts{
 		scenario: scenarioQuotaThenSuccess,
 		options:  structuredOptions,
+		extraEnv: []string{envNoBackoff},
+	})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Equal(t, res.callsLines[0], res.callsLines[1])
+	assert.Contains(t, res.callsLines[1], "--output-schema /s.json")
+	assert.NotContains(t, res.callsLines[1], "resume")
+	assert.Contains(t, res.stderr, "starting over")
+}
+
+func TestWrapperScript_StructuredRetryNeedsNoThreadID(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{
+		scenario: "quota-no-thread-then-success",
+		options:  structuredOptions,
+		extraEnv: []string{envNoBackoff},
+	})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Equal(t, res.callsLines[0], res.callsLines[1])
+}
+
+func TestWrapperScript_UnstructuredResumeCarriesSandbox(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{
+		scenario: scenarioQuotaThenSuccess,
+		options:  []string{optSandbox, readOnlySandbox, optConfig, webSearchDisabled},
 		extraEnv: []string{envNoBackoff},
 	})
 

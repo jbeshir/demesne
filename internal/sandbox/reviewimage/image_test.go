@@ -17,7 +17,7 @@ func TestDockerfile_LayersGoAndGitOnAgentImage(t *testing.T) {
 	require.GreaterOrEqual(t, firstFromAt, 0)
 	assert.Less(t, argAt, firstFromAt, "ARG must precede the first FROM to be usable in FROM")
 
-	assert.Contains(t, dockerfile, "FROM golang:1 AS go")
+	assert.Contains(t, dockerfile, "FROM golang:1.27 AS go")
 	assert.Contains(t, dockerfile, "FROM ${AGENT_IMAGE}")
 	assert.Contains(t, dockerfile, "COPY --from=go /usr/local/go /usr/local/go")
 	assert.Contains(t, dockerfile, "apt-get install -y --no-install-recommends git")
