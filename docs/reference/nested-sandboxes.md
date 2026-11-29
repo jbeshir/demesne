@@ -135,6 +135,7 @@ The `output_path` and `success_criteria` params render as a `## Definition of do
 | `name` | yes | Child name, as for every spawning tool. |
 | `path` | yes | Absolute path of the repository directory under `/workspace`, e.g. `/workspace/repo`. |
 | `base`, `head`, `mode`, `model`, `instructions`, `design`, `references`, `background` | no | As for [`sandbox_code_review`](tools/sandbox_code_review.md#parameters). |
+| `fetch_docs` | no | Default `true`. Fetch reference URLs and changed dependencies' docs and release notes with isolated research jobs that receive only those URLs and dependency names/versions; see [Docs fetch](tools/sandbox_code_review.md#docs-fetch). |
 
 Path rules:
 
@@ -142,7 +143,7 @@ Path rules:
 - It must be a directory. Symlinks are resolved inside the workspace only: one pointing outside `/workspace` (absolute targets included) is rejected.
 - The request (name format, path, mode, revisions, instructions path, references) is validated before anything runs, so a bad request is a tool error even with `background: true`.
 
-The review runs in a child sandbox that shares your `/workspace` (it reads the repository in place and keeps its review directory under `/workspace/.demesne/<job-id>/review`) and inherits your read-only `/in`. It has no demesne tools, and its egress is always `package-managers`. Its outputs (`findings.json`, `review.json`, `REVIEW.md`, `prepare.json`, `progress.log`, `stages/`, `results.json` with `tool: "sandbox_code_review"`) land at `/out/child/<name>`, and it appears to later siblings under `/in/previous-jobs/<name>`.
+The review runs in a child sandbox that shares your `/workspace` (it reads the repository in place and keeps its review directory under `/workspace/.demesne/<job-id>/review`) and inherits your read-only `/in`. It has no demesne tools, and its egress is always `package-managers`. Its outputs (`findings.json`, `review.json`, `REVIEW.md`, `prepare.json`, `progress.log`, `stages/`, `results.json` with `tool: "sandbox_code_review"`) land at `/out/child/<name>`, and it appears to later siblings under `/in/previous-jobs/<name>`. Its docs research jobs (when `fetch_docs` runs) are isolated research children of the review, at `/out/child/<name>/child/docs-N`: they do not share your `/workspace` or `/in`, their cost is in the review's `total_usage_usd`, and they are cancelled with the review.
 
 The blocking result is plain text:
 

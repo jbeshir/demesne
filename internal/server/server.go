@@ -39,6 +39,7 @@ const (
 	paramInstructions      = "instructions"
 	paramDesign            = "design"
 	paramReferences        = "references"
+	paramFetchDocs         = "fetch_docs"
 	sandboxHandleDesc      = "Sandbox handle returned by sandbox_create."
 
 	// agentNameCodex / agentNameClaudeCode are the caller-facing

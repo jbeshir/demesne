@@ -29,6 +29,21 @@ const (
 	reviewResultLimit = stdoutResultLimit
 )
 
+// FetchDocsDescription describes the fetch_docs parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const FetchDocsDescription = "Fetch external docs with isolated research jobs (open egress, no repository " +
+	"mounts): the pages of http(s) 'references' and, for dependencies the change bumps or adds in " +
+	"go.mod/package.json/package-lock.json, official docs and release notes between versions. Only those URLs " +
+	"and dependency names/versions leave the machine, never repository code or diff content; fetched text is " +
+	"untrusted input. Runs in deep mode, in standard mode only with URL references or dependency bumps, never in " +
+	"quick. Set false when dependency names are sensitive. Defaults to true."
+
+// ReferencesDescription describes the references parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const ReferencesDescription = "Optional http(s) URLs or repo-relative file paths of documents the change must " +
+	"agree with (API docs, specs). Files are read at head; URLs are fetched when docs fetching runs (see " +
+	"fetch_docs), and otherwise serve as identifiers."
+
 // ErrRepoNotDirectory is returned when the repository to review is not a
 // directory.
 var ErrRepoNotDirectory = errors.New("repo must be a directory")
@@ -80,9 +95,7 @@ func (r *Runner) StartCodeReview(req CodeReviewRequest, notify TerminalNotifier)
 // parent is the owning background job, or "" for a root job.
 func (r *Runner) startCodeReviewJob(spec codeReviewSpec, parent JobID, notify TerminalNotifier) JobID {
 	run := func(ctx context.Context, h JobHooks) (JobOutcome, error) {
-		s := spec
-		s.agent.onOutputReady = h.OnOutputReady
-		res, err := r.runCodeReview(ctx, s)
+		res, err := r.runCodeReview(ctx, codeReviewJobSpec(spec, h))
 		if err != nil {
 			return JobOutcome{}, err
 		}
@@ -97,12 +110,24 @@ func (r *Runner) startCodeReviewJob(spec codeReviewSpec, parent JobID, notify Te
 	return r.jobs.Start(parent, ToolSandboxCodeReview, run, notify)
 }
 
+// codeReviewJobSpec is spec as the background job h runs it: live Status
+// reads its output directory, and its docs research jobs (and anything they
+// start) register under h.Self, so they cancel with it.
+func codeReviewJobSpec(spec codeReviewSpec, h JobHooks) codeReviewSpec {
+	s := spec
+	s.agent.onOutputReady = h.OnOutputReady
+	s.agent.bgSelf = h.Self
+	return s
+}
+
 // hostCodeReviewSpec validates a host review request: the request's
 // strings, and that repo is a directory inside the allowed mount paths.
 // The repository is mounted read-only at /in/<basename>, and the sandbox
-// gets package-manager egress for dependency resolution. Open egress is
-// never used: a repository input plus open egress is the exfiltration
-// shape demesne keeps off its surface.
+// gets package-manager egress for dependency resolution. The review
+// sandbox never gets open egress: a repository input plus open egress is
+// the exfiltration shape demesne keeps off its surface. Docs research runs
+// in separate isolated research sandboxes that receive only reference URLs
+// and dependency names and versions.
 func (r *Runner) hostCodeReviewSpec(req CodeReviewRequest) (codeReviewSpec, error) {
 	review, err := reviewRequest(req)
 	if err != nil {
@@ -142,7 +167,7 @@ func reviewRequest(req CodeReviewRequest) (codereview.Request, error) {
 	}
 	review := codereview.Request{
 		Mode: mode, Base: req.Base, Head: req.Head, Instructions: req.Instructions, Design: req.Design,
-		References: req.References,
+		References: req.References, FetchDocs: req.FetchDocs,
 	}
 	if err := review.Validate(); err != nil {
 		return codereview.Request{}, err
@@ -152,7 +177,10 @@ func reviewRequest(req CodeReviewRequest) (codereview.Request, error) {
 
 // runCodeReview launches the review sandbox (no MCP servers, no context
 // file and no child registry entry: stages have no demesne tools), runs
-// the review engine in it and collects the run's usage.
+// the review engine in it and collects the run's usage. The engine's docs
+// research jobs run as isolated research children of the review, at
+// /out/child/docs-N, so the collected TotalUsageUSD includes their spend;
+// CostUSD is the review sandbox's own.
 func (r *Runner) runCodeReview(ctx context.Context, spec codeReviewSpec) (CodeReviewResult, error) {
 	prep, err := r.prepareReviewAgent(ctx, spec.agent)
 	if err != nil {
@@ -175,6 +203,7 @@ func (r *Runner) runCodeReview(ctx context.Context, spec codeReviewSpec) (CodeRe
 	review := spec.review
 	review.Agent = prep.agent
 	review.Model = generalistModel(spec.agent.model, prep.model)
+	review.Docs = reviewDocFetcher{runner: r, review: reviewSpawnContext(layout, spec.agent.bgSelf)}
 	res, err := codereview.Run(ctx, sandboxExecutor{sandbox: sb}, reviewPaths(r.cfg.OutputRoot, layout, spec), review)
 	if err != nil {
 		return CodeReviewResult{}, err

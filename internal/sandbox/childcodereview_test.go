@@ -144,7 +144,7 @@ func TestChildCodeReviewSpec_MapsRequest(t *testing.T) {
 	assert.Equal(t, filepath.Join(ws, "repo"), spec.repoIdentity)
 	assert.Equal(t, codereview.Request{
 		Mode: codereview.ModeDeep, Base: "v1.0", Head: "feature", Instructions: "docs/RULES.md", Design: true,
-		References: []string{"spec/api.md"},
+		References: []string{"spec/api.md"}, FetchDocs: true,
 	}, spec.review)
 	assert.Equal(t, testModelOpus, spec.agent.model)
 	assert.Equal(t, EgressPackageManagers, spec.agent.egress)
@@ -161,11 +161,13 @@ func TestChildCodeReviewSpec_DefaultsAndDesignOff(t *testing.T) {
 	req := mcp.CallToolRequest{}
 	req.Params.Arguments = map[string]any{
 		childParamName: testChildName, childParamPath: testReviewRepoPath, childParamDesign: false,
+		childParamFetchDocs: false,
 	}
 	spec, err := childCodeReviewSpec(parent, testChildName, req)
 	require.NoError(t, err)
 	assert.Equal(t, codereview.ModeStandard, spec.review.Mode)
 	assert.False(t, spec.review.Design)
+	assert.False(t, spec.review.FetchDocs)
 	assert.Empty(t, spec.agent.model)
 }
 
@@ -175,10 +177,13 @@ func TestChildCodeReviewTool_Params(t *testing.T) {
 	assert.ElementsMatch(t, []string{childParamName, childParamPath}, tool.InputSchema.Required)
 	for _, p := range []string{
 		childParamBase, childParamHead, childParamMode, childParamModel, childParamInstructions,
-		childParamDesign, childParamReferences, childParamBackground,
+		childParamDesign, childParamReferences, childParamFetchDocs, childParamBackground,
 	} {
 		assert.Contains(t, tool.InputSchema.Properties, p)
 	}
+	fetchDocs, ok := tool.InputSchema.Properties[childParamFetchDocs].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, fetchDocs["default"])
 	mode, ok := tool.InputSchema.Properties[childParamMode].(map[string]any)
 	require.True(t, ok)
 	assert.ElementsMatch(t, []string{"quick", "standard", "deep"}, mode["enum"])

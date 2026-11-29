@@ -22,6 +22,7 @@ const (
 	childParamInstructions = "instructions"
 	childParamDesign       = "design"
 	childParamReferences   = "references"
+	childParamFetchDocs    = "fetch_docs"
 )
 
 // ErrReviewPathOutsideWorkspace is returned when code_review's path is not
@@ -57,10 +58,10 @@ func childCodeReviewTool() mcp.Tool {
 			mcp.DefaultBool(true),
 		),
 		mcp.WithArray(childParamReferences,
-			mcp.Description("Optional http(s) URLs or repo-relative file paths of documents the change must agree "+
-				"with (API docs, specs). Files are read at head; URLs cannot be fetched and serve as identifiers."),
+			mcp.Description(ReferencesDescription),
 			mcp.Items(map[string]any{jsonItemType: jsonStringType}),
 		),
+		mcp.WithBoolean(childParamFetchDocs, mcp.Description(FetchDocsDescription), mcp.DefaultBool(true)),
 		mcp.WithBoolean(childParamBackground, mcp.Description(childBackgroundDescription)),
 	)
 }
@@ -111,6 +112,7 @@ func childCodeReviewSpec(parent *spawnContext, name string, req mcp.CallToolRequ
 		Instructions: req.GetString(childParamInstructions, ""),
 		Design:       req.GetBool(childParamDesign, true),
 		References:   references,
+		FetchDocs:    req.GetBool(childParamFetchDocs, true),
 	})
 	if err != nil {
 		return codeReviewSpec{}, err
@@ -201,6 +203,13 @@ trigger, evidence, confidence, finders), review.json, REVIEW.md,
 prepare.json and progress.log. Every review stage is a one-shot,
 read-only agent CLI call; egress is 'package-managers' for dependency
 resolution. Same engine and modes as the host's sandbox_code_review.
+
+With fetch_docs (default true), the review also starts isolated research
+children at /out/child/<name>/child/docs-N that fetch the reference URLs
+and changed dependencies' docs and release notes into the review's docs/.
+They receive only those URLs and dependency names/versions, never
+repository code or the diff; their cost is in total_usage_usd and they are
+cancelled with the review.
 
 Result fields: name, exit_code (0 when at least one finder succeeded),
 output_dir, mode, base_sha, head_sha, findings (count), failed_stages

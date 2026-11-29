@@ -38,7 +38,12 @@
     "references": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "Optional http(s) URLs or repo-relative file paths of documents the change must agree with (API docs, specs). Files are read at head; URLs cannot be fetched and serve as identifiers."
+      "description": "Optional http(s) URLs or repo-relative file paths of documents the change must agree with (API docs, specs). Files are read at head; URLs are fetched when docs fetching runs (see fetch_docs), and otherwise serve as identifiers."
+    },
+    "fetch_docs": {
+      "type": "boolean",
+      "default": true,
+      "description": "Fetch external docs with isolated research jobs (open egress, no repository mounts): the pages of http(s) 'references' and, for dependencies the change bumps or adds in go.mod/package.json/package-lock.json, official docs and release notes between versions. Only those URLs and dependency names/versions leave the machine, never repository code or diff content; fetched text is untrusted input. Runs in deep mode, in standard mode only with URL references or dependency bumps, never in quick. Set false when dependency names are sensitive."
     },
     "background": {
       "type": "boolean",

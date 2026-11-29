@@ -34,6 +34,7 @@ func TestHandleSandboxCodeReview_Blocking(t *testing.T) {
 	res, err := s.handleSandboxCodeReview(context.Background(), newRequest(map[string]any{
 		paramRepo: testRepo, paramBase: "main", paramHead: "feature", paramMode: "quick",
 		paramModel: testModelSonnet, paramInstructions: "CLAUDE.md", paramDesign: false,
+		paramFetchDocs: false,
 	}))
 	require.NoError(t, err)
 	require.False(t, res.IsError, msgUnexpectedErr, resultText(t, res))
@@ -59,8 +60,9 @@ func TestHandleSandboxCodeReview_Defaults(t *testing.T) {
 	res, err := s.handleSandboxCodeReview(context.Background(), newRequest(map[string]any{paramRepo: testRepo}))
 	require.NoError(t, err)
 	require.False(t, res.IsError, msgUnexpectedErr, resultText(t, res))
-	assert.Equal(t, sandbox.CodeReviewRequest{Repo: testRepo, Mode: codereview.ModeStandard, Design: true},
-		r.gotCodeReviewReq)
+	assert.Equal(t, sandbox.CodeReviewRequest{
+		Repo: testRepo, Mode: codereview.ModeStandard, Design: true, FetchDocs: true,
+	}, r.gotCodeReviewReq)
 	assert.Equal(t, []codereview.Finding{}, resultStructured[codeReviewOutput](t, res).Findings)
 }
 
@@ -157,7 +159,7 @@ func TestHandleSandboxCodeReview_ReferencesForwardedAndDeepModeAccepted(t *testi
 	require.False(t, res.IsError, msgUnexpectedErr, resultText(t, res))
 	assert.Equal(t, sandbox.CodeReviewRequest{
 		Repo: testRepo, Mode: codereview.ModeDeep, Design: true,
-		References: []string{testReferenceFile, "https://example.com/spec"},
+		References: []string{testReferenceFile, "https://example.com/spec"}, FetchDocs: true,
 	}, r.gotCodeReviewReq)
 }
 
@@ -172,4 +174,15 @@ func TestHandleSandboxCodeReview_ReferencesMustBeStrings(t *testing.T) {
 	require.True(t, res.IsError)
 	assert.Contains(t, resultText(t, res), "references[1] is not a string")
 	assert.Zero(t, r.codeReviewCalls)
+}
+
+func TestCodeReviewFetchDocsParamDefaultsTrue(t *testing.T) {
+	s := NewServer(&fakeRunner{})
+	st, ok := s.mcpServer.ListTools()[sandbox.ToolSandboxCodeReview]
+	require.True(t, ok)
+	prop, ok := st.Tool.InputSchema.Properties[paramFetchDocs].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "boolean", prop["type"])
+	assert.Equal(t, true, prop["default"])
+	assert.Equal(t, sandbox.FetchDocsDescription, prop["description"])
 }

@@ -16,7 +16,9 @@ The repository is mounted read-only at /in/<basename> of one fresh sandbox,
 built from the agent's image plus git and Go. Every review stage is a
 one-shot agent CLI call with read-only tools (no writes, no web) that
 answers in a JSON schema; stages run concurrently in that sandbox through
-the same vendor proxy as sandbox_agent, so cost_usd covers the whole review.
+the same vendor proxy as sandbox_agent. cost_usd is the review sandbox's
+spend; total_usage_usd adds the docs research jobs (results.json children
+docs-N).
 
 Prepare checks out the head and base trees and the diff, resolves pinned
 dependencies (go mod download; npm ci with scripts disabled when a
@@ -40,15 +42,28 @@ Modes:
             which drops the ones it disproves
 
 'references' lists URLs or repo-relative files the change must agree with
-(API docs, specs). Files are read from the head tree; URLs cannot be
-fetched (stages have no web access) and serve as identifiers. In deep mode
-the integration lens grounds external claims in references and dependency
-source only, citing module@version/path:line, a reference file or a
-reference URL; other URLs ground nothing.
+(API docs, specs). Files are read from the head tree.
 
-Egress is always 'package-managers' (for dependency resolution); 'open' is
-never used, since a repository input plus open egress is the exfiltration
-shape demesne refuses.
+Docs fetch ('fetch_docs', default true): while dependencies resolve, the
+host launches isolated research sandboxes (open egress, no repository
+mounts, cheap tier) that fetch the reference URLs and, for dependencies
+the change bumps or adds in go.mod/package.json/package-lock.json, their
+official docs and the release notes between the two versions. Only those
+URLs and dependency names and versions leave the machine, never repository
+code or diff content; set fetch_docs false when dependency names are
+sensitive. It runs in deep mode, in standard mode only when there is a URL
+reference or a dependency bump, never in quick mode. The fetched text is
+untrusted input: it is size-capped, header-checked and placed in the
+review's docs/ directory, and stages cite it as docs/<file>:line with its
+source URL. A failed fetch is recorded in review.json 'docs' and never
+fails the review. In deep mode the integration lens grounds external
+claims in references, fetched docs and dependency source only; other URLs
+ground nothing.
+
+The review sandbox's egress is always 'package-managers' (for dependency
+resolution); stages have no web access, and 'open' is never given to the
+sandbox holding the repository, since a repository input plus open egress
+is the exfiltration shape demesne refuses.
 
 Outputs in output_dir: findings.json (array of findings: path, line_start,
 line_end, severity 0-3 with 0 most severe, kind defect|advisory, title,
@@ -95,10 +110,10 @@ func codeReviewTool(modelOpt mcp.ToolOption, allowed []string) mcp.Tool {
 			mcp.DefaultBool(true),
 		),
 		mcp.WithArray(paramReferences,
-			mcp.Description("Optional http(s) URLs or repo-relative file paths of documents the change must agree "+
-				"with (API docs, specs). Files are read at head; URLs cannot be fetched and serve as identifiers."),
+			mcp.Description(sandbox.ReferencesDescription),
 			mcp.Items(stringArrayItems()),
 		),
+		mcp.WithBoolean(paramFetchDocs, mcp.Description(sandbox.FetchDocsDescription), mcp.DefaultBool(true)),
 		mcp.WithBoolean(paramBackground, mcp.Description(backgroundParamDescription)),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -152,6 +167,7 @@ func codeReviewRequestFrom(request mcp.CallToolRequest, repo string) (sandbox.Co
 		Instructions: request.GetString(paramInstructions, ""),
 		Design:       request.GetBool(paramDesign, true),
 		References:   references,
+		FetchDocs:    request.GetBool(paramFetchDocs, true),
 	}, nil
 }
 

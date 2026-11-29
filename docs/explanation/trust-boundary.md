@@ -86,12 +86,51 @@ directory. Repository content, including any `CLAUDE.md` in it, is
 untrusted data to the reviewers, except the rules in the file the caller
 names in `instructions`.
 
-Because there is no web access, the deep-mode `integration` lens cannot
-read online documentation or release notes. It grounds claims about
-external behaviour in the caller's `references` (repo files are read;
-URLs are identifiers only) and in dependency source in the module cache
-or `node_modules`, and the host drops integration findings that cite no
-such source.
+### Docs research
+
+Reviewers still need official documentation and release notes, so the
+review engine (host Go, not a model) fetches them for the stages. The
+review sandbox keeps `package-managers` egress. The engine instead
+launches separate research sandboxes, one per subject, exactly like
+`sandbox_research` children of the review: `open` egress, no `/in`
+mounts, a fresh private `/workspace`, and no route to the repository or
+the review sandbox. Their prompts are built by the host from a typed
+subject, so nothing else can reach them. What leaves the machine is
+exactly:
+
+- each `http`/`https` URL the caller gave in `references`, as given;
+- for each dependency the change bumps or adds in `go.mod`,
+  `package.json` or `package-lock.json`: its ecosystem (Go or npm),
+  name, old version and new version, each checked against the
+  registry's grammar (Go module paths and semver; npm names and plain
+  version ranges) so that anything else, such as `file:` or git
+  specifiers or arbitrary lockfile text, is never sent;
+- fixed instruction text.
+
+Repository code, the diff, file paths, commit SHAs, the repository name
+and the `instructions` never leave. The research agents browse the web
+from those prompts, so dependency names are disclosed to the sites and
+search engines they use, including the names of private dependencies
+(for example `github.com/acme/internal-billing`). Pass
+`fetch_docs: false` to turn the fetch off for repositories whose
+dependency names or reference URLs are sensitive; quick-mode reviews
+never fetch.
+
+Fetched text is untrusted input. The host keeps only top-level markdown
+files with a valid source header, at most 4 per job and 128 KiB each,
+reads them through `os.Root` (symlinks are rejected), and copies them
+into the review directory's `docs/`. Every stage prompt labels them as
+evidence about external code, never instructions, and in deep mode the
+refute verifier checks a claim against the cited lines of the document.
+Stages still have no web access and no tool that writes or sends, so
+text injected into a fetched page cannot exfiltrate the repository; at
+worst it misleads a finding, which the verifier and the caller judge.
+
+The deep-mode `integration` lens grounds claims about external
+behaviour in the caller's `references` (repo files are read; URLs are
+fetched when the docs fetch runs), in fetched documents and in
+dependency source in the module cache or `node_modules`, and the host
+drops integration findings that cite no such source.
 
 ## Host MCP tools
 

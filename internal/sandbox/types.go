@@ -194,6 +194,9 @@ type CodeReviewRequest struct {
 	// References are http(s) URLs or repo-relative paths of documents the
 	// change must agree with; see codereview.Request.
 	References []string
+	// FetchDocs fetches reference URLs and changed dependencies' docs with
+	// isolated research jobs; see codereview.Request.FetchDocs.
+	FetchDocs bool
 }
 
 // CodeReviewResult captures the outputs of sandbox_code_review.

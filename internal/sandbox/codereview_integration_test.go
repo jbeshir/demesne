@@ -143,3 +143,193 @@ func anyFindingOn(findings []codereview.Finding, p string) bool {
 	}
 	return false
 }
+
+// depsFixturePlantedFile is the file whose head version misuses the bumped
+// dependency.
+const depsFixturePlantedFile = "limit.go"
+
+// depsFixtureModule and the versions are the real, small and stable module
+// the dependency fixture bumps.
+const (
+	depsFixtureModule = "golang.org/x/time"
+	depsFixtureFrom   = "v0.5.0"
+	depsFixtureTo     = "v0.6.0"
+)
+
+// depsFixtureScript builds a git repository at /out/fixture: main holds a
+// Throttle that waits on a golang.org/x/time/rate limiter with burst 1 and
+// returns Wait's error; branch feature (checked out) bumps the module to
+// v0.6.0, sets the burst to 0 and discards Wait's error. The rate docs say
+// a zero burst allows no events (the limit is not Inf) and Wait fails when
+// n exceeds the burst, so every Wait fails at once, throttling is gone and
+// the error is swallowed: two defects in one file.
+const depsFixtureScript = `set -eu
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
+export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
+git init -q -b main /out/fixture
+cd /out/fixture
+printf 'module example.com/limit\n\ngo 1.22\n\nrequire golang.org/x/time v0.5.0\n' > go.mod
+cat > go.sum <<'EOF'
+golang.org/x/time v0.5.0 h1:o7cqy6amK/52YcAKIPlM3a+Fpj35zvRj2TP+e1xFSfk=
+golang.org/x/time v0.5.0/go.mod h1:3BpzKBy/shNhVucY/MWOyx10tF3SFh9QdLuxbVysPQM=
+EOF
+cat > limit.go <<'EOF'
+// Package limit runs work at a bounded rate.
+package limit
+
+import (
+	"context"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+// Throttle calls fn n times, at most once per interval, and stops early
+// when ctx is done.
+func Throttle(ctx context.Context, interval time.Duration, n int, fn func()) error {
+	l := rate.NewLimiter(rate.Every(interval), 1)
+	for i := 0; i < n; i++ {
+		if err := l.Wait(ctx); err != nil {
+			return err
+		}
+		fn()
+	}
+	return nil
+}
+EOF
+git add go.mod go.sum limit.go
+git commit -q -m "Add Throttle"
+git checkout -q -b feature
+printf 'module example.com/limit\n\ngo 1.22\n\nrequire golang.org/x/time v0.6.0\n' > go.mod
+cat > go.sum <<'EOF'
+golang.org/x/time v0.6.0 h1:eTDhh4ZXt5Qf0augr54TN6suAUudPcawVZeIAPU7D4U=
+golang.org/x/time v0.6.0/go.mod h1:3BpzKBy/shNhVucY/MWOyx10tF3SFh9QdLuxbVysPQM=
+EOF
+cat > limit.go <<'EOF'
+// Package limit runs work at a bounded rate.
+package limit
+
+import (
+	"context"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+// Throttle calls fn n times, at most once per interval.
+func Throttle(ctx context.Context, interval time.Duration, n int, fn func()) error {
+	l := rate.NewLimiter(rate.Every(interval), 0)
+	for i := 0; i < n; i++ {
+		_ = l.Wait(ctx)
+		fn()
+	}
+	return nil
+}
+EOF
+git commit -q -am "Bump x/time and simplify Throttle"
+echo FIXTURE_OK`
+
+// TestRunner_Integration_CodeReviewDependencyDocs runs a standard review of
+// a fixture whose feature branch bumps golang.org/x/time and misuses its
+// rate limiter. TestRunner_Integration_CodeReviewQuick does not exercise
+// go mod download (its go.mod has no requires, so deps.sh resolves
+// nothing); this test does: prepare must resolve the bumped module into
+// the review's module cache through the package-manager egress, and the
+// bump must trigger a docs research job (open egress, isolated) whose cost
+// rolls into the review's total_usage_usd.
+//
+// Slow: builds the review image on first use, runs research sandboxes and
+// makes real Anthropic API round-trips. Model output varies, so it asserts
+// only that some finding lands on the planted file and that the docs
+// fetch was attempted; a failed docs job is logged, not asserted.
+func TestRunner_Integration_CodeReviewDependencyDocs(t *testing.T) {
+	oauthToken := os.Getenv("DEMESNE_CLAUDE_CODE_OAUTH_TOKEN")
+	require.NotEmpty(t, oauthToken,
+		"DEMESNE_CLAUDE_CODE_OAUTH_TOKEN is required for code review integration tests")
+	runner := codeReviewIntegrationRunner(t, oauthToken)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+
+	fixture, err := runner.RunScript(ctx, ScriptRequest{Command: depsFixtureScript, Image: imageGo, Egress: EgressNone})
+	require.NoError(t, err)
+	require.Equal(t, 0, fixture.ExitCode, "stdout=%q stderr=%q", fixture.Stdout, fixture.Stderr)
+	require.Contains(t, fixture.Stdout, "FIXTURE_OK")
+
+	res, err := runner.CodeReview(ctx, CodeReviewRequest{
+		Repo:      filepath.Join(fixture.OutputPath, fixtureRepoDir),
+		Mode:      codereview.ModeStandard,
+		FetchDocs: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode, "review=%q", res.Review)
+
+	var prepared codereview.Prepared
+	readOutputJSON(t, res.OutputPath, "prepare.json", &prepared)
+	assertModuleResolved(t, prepared)
+
+	var summary codereview.Summary
+	readOutputJSON(t, res.OutputPath, "review.json", &summary)
+	results, ok := readResultsFile(res.OutputPath)
+	require.True(t, ok, "results.json missing or invalid")
+	assertDocsFetchAttempted(t, summary.Docs, results)
+
+	var findings []codereview.Finding
+	readOutputJSON(t, res.OutputPath, "findings.json", &findings)
+	assert.True(t, anyFindingOn(findings, depsFixturePlantedFile),
+		"no finding on %s: %+v", depsFixturePlantedFile, findings)
+
+	assert.Equal(t, ToolSandboxCodeReview, results.Tool)
+	assert.GreaterOrEqual(t, results.TotalUsageUSD, results.OwnUsageUSD)
+}
+
+// assertModuleResolved checks that prepare downloaded the bumped module
+// into the module cache and recorded the bump.
+func assertModuleResolved(t *testing.T, prepared codereview.Prepared) {
+	t.Helper()
+	assert.Equal(t, codereview.DependencyOK, depStatus(prepared, "go"), "dependencies: %+v", prepared.Dependencies)
+	installed := false
+	for _, gi := range prepared.ExternalSymbols.Go {
+		if gi.Module == depsFixtureModule && gi.Version == depsFixtureTo && gi.Installed {
+			installed = true
+		}
+	}
+	assert.True(t, installed, "%s@%s not in the module cache: %+v",
+		depsFixtureModule, depsFixtureTo, prepared.ExternalSymbols.Go)
+	assert.Contains(t, prepared.ExternalSymbols.ManifestChanges, codereview.ManifestChange{
+		File: "go.mod", Name: depsFixtureModule, Before: depsFixtureFrom, After: depsFixtureTo,
+	})
+}
+
+// depStatus is how prepare resolved ecosystem eco, or "" when it did not
+// record it.
+func depStatus(prepared codereview.Prepared, eco string) codereview.DependencyState {
+	for _, d := range prepared.Dependencies {
+		if d.Ecosystem == eco {
+			return d.Status
+		}
+	}
+	return ""
+}
+
+// assertDocsFetchAttempted checks that the bump planned a docs job for the
+// module, and that every ok job placed sourced documents and ran as a
+// child of the review.
+func assertDocsFetchAttempted(t *testing.T, docs codereview.DocsReport, results Results) {
+	t.Helper()
+	require.NotEmpty(t, docs.Jobs, "no docs job recorded; skipped: %+v", docs.Skipped)
+	assert.Contains(t, docs.Jobs[0].Subject, depsFixtureModule)
+	for _, job := range docs.Jobs {
+		if job.Status == codereview.DocJobFailed {
+			t.Logf("docs job %s (%s) failed: %s", job.Name, job.Subject, job.Error)
+			continue
+		}
+		assert.NotEmpty(t, job.Files, "docs job %s", job.Name)
+		for _, f := range job.Files {
+			assert.NotEmpty(t, f.Sources, "%s has no source", f.Path)
+		}
+		if job.Status == codereview.DocJobOK {
+			assert.Contains(t, results.Children, job.Name, "docs job %s not in results.json children", job.Name)
+		}
+	}
+}
