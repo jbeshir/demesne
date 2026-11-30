@@ -143,16 +143,7 @@ func applyVerdicts(clusters []cluster, verdicts []stageOutcome) ([]Finding, []Dr
 // title and description, with the highest-confidence member's category,
 // evidence and confidence and the most severe member's severity.
 func clusterFinding(cl cluster) Finding {
-	canonical := cl.Members[0]
-	severity := canonical.Severity
-	finders := make([]string, 0, len(cl.Members))
-	for _, m := range cl.Members {
-		if m.Confidence > canonical.Confidence {
-			canonical = m
-		}
-		severity = min(severity, m.Severity)
-		finders = append(finders, m.ID)
-	}
+	canonical, severity, finders := mergeMembers(cl.Members)
 	return Finding{
 		Title: cl.Title, Path: cl.Path, LineStart: cl.LineStart, LineEnd: cl.LineEnd,
 		Severity: severity, Kind: cl.Kind, Category: canonical.Category, Trigger: cl.Description,

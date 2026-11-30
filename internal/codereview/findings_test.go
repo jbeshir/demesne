@@ -66,6 +66,18 @@ func TestMergeDuplicates_DistinctKept(t *testing.T) {
 	assert.Len(t, got, 5)
 }
 
+func TestMergeMembers_TieKeepsEarliest(t *testing.T) {
+	members := []candidate{
+		cand("a#1", "a", candidateFinding{Title: "first", Severity: 2, Confidence: 0.8}),
+		cand("b#1", "b", candidateFinding{Title: "second", Severity: 1, Confidence: 0.8}),
+		cand("c#1", "c", candidateFinding{Title: "low", Severity: 3, Confidence: 0.5}),
+	}
+	canonical, severity, finders := mergeMembers(members)
+	assert.Equal(t, "first", canonical.Title)
+	assert.Equal(t, 1, severity)
+	assert.Equal(t, []string{"a#1", "b#1", "c#1"}, finders)
+}
+
 func TestRankFindings_Order(t *testing.T) {
 	in := []Finding{
 		{Title: "advisory", Kind: KindAdvisory, Severity: 0, Confidence: 1},

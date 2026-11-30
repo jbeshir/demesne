@@ -213,19 +213,28 @@ func joinsGroup(group []candidate, c candidate) bool {
 	})
 }
 
-// mergeGroup takes the highest-confidence member's report, the most severe
-// severity, and every member's id.
-func mergeGroup(group []candidate) Finding {
-	canonical := group[0]
-	severity := canonical.Severity
-	finders := make([]string, 0, len(group))
-	for _, m := range group {
+// mergeMembers summarises candidates reported as one issue: the
+// highest-confidence member as canonical (the earliest wins a tie), the most
+// severe member's severity, and every member's id in order. members must be
+// non-empty.
+func mergeMembers(members []candidate) (canonical candidate, severity int, finders []string) {
+	canonical = members[0]
+	severity = canonical.Severity
+	finders = make([]string, 0, len(members))
+	for _, m := range members {
 		if m.Confidence > canonical.Confidence {
 			canonical = m
 		}
 		severity = min(severity, m.Severity)
 		finders = append(finders, m.ID)
 	}
+	return canonical, severity, finders
+}
+
+// mergeGroup takes the highest-confidence member's report, the most severe
+// severity, and every member's id.
+func mergeGroup(group []candidate) Finding {
+	canonical, severity, finders := mergeMembers(group)
 	return Finding{
 		Title:      canonical.Title,
 		Path:       canonical.Path,
