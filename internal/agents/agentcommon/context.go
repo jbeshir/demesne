@@ -125,8 +125,10 @@ func WriteOrchestration(b *strings.Builder) {
 	b.WriteString("- **Preserve a baseline for review.** If you copy a repo from " +
 		"`/in` into `/workspace` to edit it, copy it whole (including `.git`) so " +
 		"review phases can `git diff` your changes against the original. To review " +
-		"a branch before committing, call `code_review` with the repo's `/workspace` " +
-		"path; findings land in `/out/child/<name>/findings.json`.\n")
+		"your work, commit it to a branch first, then call `code_review` with the " +
+		"repo's `/workspace` path; it reviews only committed revisions " +
+		"(base..head) and ignores uncommitted changes. Findings land in " +
+		"`/out/child/<name>/findings.json`.\n")
 	b.WriteString("- **Plan and enforce the handoff.** Before implementing in phases, " +
 		"decide what each phase produces, where, and in what format (appropriate to " +
 		"your task) and follow that contract strictly across every phase. Do not " +

@@ -38,25 +38,15 @@ func childCodeReviewTool() mcp.Tool {
 		mcp.WithString(childParamPath, mcp.Required(),
 			mcp.Description("Directory of the git repository to review: an absolute path under /workspace, "+
 				"e.g. /workspace/repo. Paths under /in, and symlinks leaving /workspace, are rejected.")),
-		mcp.WithString(childParamBase,
-			mcp.Description("Base revision. Defaults to the merge-base of head with the default branch "+
-				"(origin/HEAD, else main, else master); required when none resolves.")),
-		mcp.WithString(childParamHead, mcp.Description("Head revision. Defaults to HEAD.")),
+		mcp.WithString(childParamBase, mcp.Description(BaseDescription)),
+		mcp.WithString(childParamHead, mcp.Description(HeadDescription)),
 		mcp.WithString(childParamMode,
-			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; "+
-				"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected "+
-				"lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code "+
-				"sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."),
+			mcp.Description(ModeDescription),
 			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard), string(codereview.ModeDeep)),
 		),
 		mcp.WithString(childParamModel, mcp.Description(childCodeReviewModelDescription)),
-		mcp.WithString(childParamInstructions,
-			mcp.Description("Optional repo-relative path to review rules (e.g. CLAUDE.md) that finders treat as "+
-				"the project's standards.")),
-		mcp.WithBoolean(childParamDesign,
-			mcp.Description("Run the advisory design finder (standard and deep modes). Defaults to true."),
-			mcp.DefaultBool(true),
-		),
+		mcp.WithString(childParamInstructions, mcp.Description(InstructionsDescription)),
+		mcp.WithBoolean(childParamDesign, mcp.Description(DesignDescription), mcp.DefaultBool(true)),
 		mcp.WithArray(childParamReferences,
 			mcp.Description(ReferencesDescription),
 			mcp.Items(map[string]any{jsonItemType: jsonStringType}),
@@ -194,8 +184,11 @@ const childCodeReviewModelDescription = "Selects the provider and overrides the 
 
 const childCodeReviewDescription = `Review a git change (base..head) in a repository under /workspace.
 
-Use it to review your own branch before committing. The review runs in a
-fresh child sandbox that shares this sandbox's /workspace (so it reads the
+Commit your work to a branch first, then review it: only committed
+revisions are reviewed (the head tree is checked out from its commit), and
+uncommitted changes in the work tree or index are ignored.
+
+The review runs in a fresh child sandbox that shares this sandbox's /workspace (so it reads the
 repository where it is) and inherits its read-only /in; its outputs land at
 /out/child/<name>: findings.json (array of findings: path, line_start,
 line_end, severity 0-3 with 0 most severe, kind defect|advisory, title,

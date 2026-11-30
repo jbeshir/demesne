@@ -128,7 +128,7 @@ The `output_path` and `success_criteria` params render as a `## Definition of do
 
 ## Reviewing your own branch (`code_review`)
 
-`code_review` runs the [`sandbox_code_review`](tools/sandbox_code_review.md) engine on a repository in the shared `/workspace`, so an orchestrating agent can review its branch before committing. It takes the same parameters as the host tool, except that `path` replaces `repo` and `name` is required:
+`code_review` runs the [`sandbox_code_review`](tools/sandbox_code_review.md) engine on a repository in the shared `/workspace`, so an orchestrating agent can review its own branch: commit the work to a branch first, then review it. Only committed revisions (`base..head`) are reviewed; uncommitted changes in the work tree or index are ignored. It takes the same parameters as the host tool, except that `path` replaces `repo` and `name` is required:
 
 | Name | Required | Description |
 |------|----------|-------------|
