@@ -47,6 +47,9 @@ const (
 // jsonItemType is the "type" key used in JSON Schema item descriptors.
 const jsonItemType = "type"
 
+// jsonStringType is the JSON Schema type of a string.
+const jsonStringType = "string"
+
 const notificationMessageField = "message"
 
 const childTerminalMessage = "background job reached a terminal state; " +
@@ -170,7 +173,7 @@ func (r *Runner) ChildMCPServer() (string, []mcp.Tool, http.Handler) {
 		),
 		mcp.WithArray(childParamSuccessCriteria,
 			mcp.Description("Optional. Checklist of conditions the output must satisfy."),
-			mcp.Items(map[string]any{jsonItemType: "string"}),
+			mcp.Items(map[string]any{jsonItemType: jsonStringType}),
 		),
 		mcp.WithBoolean(childParamBackground, mcp.Description(childBackgroundDescription)),
 	), r.handleChildAgent)
@@ -191,10 +194,12 @@ func (r *Runner) ChildMCPServer() (string, []mcp.Tool, http.Handler) {
 		),
 		mcp.WithArray(childParamSuccessCriteria,
 			mcp.Description("Optional. Checklist of conditions the output must satisfy."),
-			mcp.Items(map[string]any{jsonItemType: "string"}),
+			mcp.Items(map[string]any{jsonItemType: jsonStringType}),
 		),
 		mcp.WithBoolean(childParamBackground, mcp.Description(childBackgroundDescription)),
 	), r.handleChildResearch)
+
+	add(childCodeReviewTool(), r.handleChildCodeReview)
 
 	add(mcp.NewTool(ToolSandboxStatus,
 		mcp.WithDescription(childStatusDescription),

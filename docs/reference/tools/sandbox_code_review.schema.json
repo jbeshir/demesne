@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jbeshir/demesne/docs/reference/tools/sandbox_code_review.schema.json",
+  "title": "sandbox_code_review input",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "description": "Host directory of the git repository to review, mounted read-only. Must be absolute and inside one of the configured mount roots (DEMESNE_ALLOWED_PATHS)."
+    },
+    "base": {
+      "type": "string",
+      "description": "Base revision. Defaults to the merge-base of head with the default branch (origin/HEAD, else main, else master); required when none resolves."
+    },
+    "head": {
+      "type": "string",
+      "description": "Head revision. Defaults to HEAD."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["quick", "standard", "deep"],
+      "default": "standard",
+      "description": "Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."
+    },
+    "model": {
+      "type": "string",
+      "description": "Selects the provider and overrides the generalist finder's model. claude-code uses 'fable', 'opus', 'sonnet', or 'haiku'; codex uses 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', or 'gpt-5.5'. Defaults to the first enabled provider with configured credentials in Codex-first order, with the mode's tier. The live MCP input schema constrains this to the union of enabled providers with configured credentials."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "Optional repo-relative path to review rules (e.g. CLAUDE.md) that finders treat as the project's standards."
+    },
+    "design": {
+      "type": "boolean",
+      "default": true,
+      "description": "Run the advisory design finder (standard and deep modes)."
+    },
+    "references": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Optional http(s) URLs or repo-relative file paths of documents the change must agree with (API docs, specs). Files are read at head; URLs are fetched when docs fetching runs (see fetch_docs), and otherwise serve as identifiers."
+    },
+    "fetch_docs": {
+      "type": "boolean",
+      "default": true,
+      "description": "Fetch external docs with isolated research jobs (open egress, no repository mounts): the pages of http(s) 'references' and the official docs of dependencies the change bumps or adds in go.mod/package.json/package-lock.json or newly imports, with release notes between versions for bumps. Only those URLs and dependency names/versions leave the machine, never repository code or diff content; fetched text is untrusted input. Runs in deep mode, in standard mode only with URL references or dependency bumps, never in quick. Set false when dependency names are sensitive. Defaults to true."
+    },
+    "background": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, returns immediately with {job_id, status:\"running\"} instead of blocking; poll with sandbox_status / sandbox_wait, cancel with sandbox_cancel."
+    }
+  },
+  "required": ["repo"],
+  "additionalProperties": false
+}

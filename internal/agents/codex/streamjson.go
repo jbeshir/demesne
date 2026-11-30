@@ -11,6 +11,7 @@ import (
 // skip events rather than failing loudly.
 const (
 	evtTypeItemCompleted = "item.completed"
+	evtTypeTurnFailed    = "turn.failed"
 	itemTypeAgentMessage = "agent_message"
 )
 
@@ -22,6 +23,28 @@ type codexEvent struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"item"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// forEachEvent calls fn with each line of a Codex --json transcript that
+// parses as an event, allowing lines of up to 16 MiB. Malformed lines are
+// skipped.
+func forEachEvent(transcript []byte, fn func(evt codexEvent)) {
+	sc := bufio.NewScanner(bytes.NewReader(transcript))
+	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+	for sc.Scan() {
+		var evt codexEvent
+		if err := json.Unmarshal(sc.Bytes(), &evt); err == nil {
+			fn(evt)
+		}
+	}
+}
+
+// isAgentMessage reports whether evt completes an assistant message.
+func (evt codexEvent) isAgentMessage() bool {
+	return evt.Type == evtTypeItemCompleted && evt.Item.Type == itemTypeAgentMessage
 }
 
 // ResultText recovers the final answer from a Codex --json transcript
@@ -31,18 +54,10 @@ type codexEvent struct {
 // it returns "". Malformed lines are skipped.
 func (codexAgent) ResultText(transcript []byte) string {
 	var last string
-
-	sc := bufio.NewScanner(bytes.NewReader(transcript))
-	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-	for sc.Scan() {
-		var evt codexEvent
-		if err := json.Unmarshal(sc.Bytes(), &evt); err != nil {
-			continue
-		}
-		if evt.Type == evtTypeItemCompleted && evt.Item.Type == itemTypeAgentMessage {
+	forEachEvent(transcript, func(evt codexEvent) {
+		if evt.isAgentMessage() {
 			last = evt.Item.Text
 		}
-	}
-
+	})
 	return last
 }

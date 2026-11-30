@@ -6,7 +6,7 @@ Request cancellation of a background sandbox job and its entire descendant subtr
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `job_id` | string | yes | — | Job ID returned by a background `sandbox_script`, `sandbox_agent`, or `sandbox_research` call. |
+| `job_id` | string | yes | — | Job ID returned by a background `sandbox_script`, `sandbox_agent`, `sandbox_research`, or `sandbox_code_review` call. |
 
 ## Annotations
 

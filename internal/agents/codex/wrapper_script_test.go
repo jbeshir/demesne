@@ -188,8 +188,9 @@ esac
 `
 
 const (
-	scenarioSuccess = "success"
-	envNoBackoff    = "RETRY_BACKOFF_BASE_SECS=0"
+	scenarioSuccess          = "success"
+	scenarioQuotaThenSuccess = "quota-then-success"
+	envNoBackoff             = "RETRY_BACKOFF_BASE_SECS=0"
 )
 
 type codexScriptResult struct {
@@ -205,6 +206,7 @@ type codexScriptResult struct {
 type codexWrapperOpts struct {
 	scenario string
 	prompt   string
+	options  []string // wrapper options after <model> <prompt>
 	extraEnv []string
 	tz       string // TZ for the wrapper; defaults to a zone where it is about midday
 }
@@ -332,7 +334,7 @@ func setupCodexWrapper(t *testing.T, opts codexWrapperOpts) *codexRun {
 	require.NoError(t, os.MkdirAll(filepath.Join(workDir, ".codex"), 0o700))
 
 	//nolint:gosec // G204: scriptPath and args are test-controlled.
-	cmd := exec.CommandContext(context.Background(), "node", scriptPath, "gpt-test", prompt)
+	cmd := exec.CommandContext(context.Background(), nodeBinary, append([]string{scriptPath, "gpt-test", prompt}, opts.options...)...)
 	cmd.Env = env
 	cmd.Stdout = run.stdout
 	cmd.Stderr = run.stderr
@@ -490,7 +492,7 @@ func TestCodexWrapperScript_CatalogTokenMissingStopsBeforeCodex(t *testing.T) {
 func TestCodexWrapperScript_QuotaThenSuccess(t *testing.T) {
 	requireTools(t)
 	res := runCodexWrapperOpts(t, codexWrapperOpts{
-		scenario: "quota-then-success",
+		scenario: scenarioQuotaThenSuccess,
 		extraEnv: []string{envNoBackoff},
 	})
 
@@ -574,7 +576,7 @@ func TestCodexWrapperScript_QuotaNoThreadID(t *testing.T) {
 // requireTools skips when node (runs the wrapper) or sh (runs the fakes) is missing.
 func requireTools(t *testing.T) {
 	t.Helper()
-	for _, tool := range []string{"node", "sh"} {
+	for _, tool := range []string{nodeBinary, "sh"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " unavailable")
 		}
@@ -711,4 +713,107 @@ func TestCodexWrapperScript_FullDateResetParses(t *testing.T) {
 	require.Len(t, res.callsLines, 2)
 	assert.Equal(t, []string{"0"}, res.sleeps)
 	assert.Contains(t, res.stderr, "reported reset")
+}
+
+// Wrapper options.
+const (
+	optSandbox = "--sandbox"
+	optConfig  = "--config"
+)
+
+// structuredOptions are the wrapper options StructuredCommand passes.
+var structuredOptions = []string{
+	optSandbox, "read-only",
+	"--output-schema", "/s.json",
+	optConfig, `web_search="disabled"`,
+}
+
+func TestWrapperScript_StructuredOptionsForwarded(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{scenario: scenarioSuccess, options: structuredOptions})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 1)
+	call := res.callsLines[0]
+	assert.Contains(t, call, "exec --json -s read-only --output-schema /s.json --skip-git-repo-check -C ")
+	assert.Contains(t, call, `-m gpt-test -c web_search="disabled" -- do work`)
+	assert.NotContains(t, call, "danger-full-access")
+}
+
+// A structured run starts over after a usage-limit wait rather than resuming:
+// exec resume takes no --output-schema, so a resumed answer is unconstrained.
+func TestWrapperScript_StructuredRetryStartsOverWithSchema(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{
+		scenario: scenarioQuotaThenSuccess,
+		options:  structuredOptions,
+		extraEnv: []string{envNoBackoff},
+	})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Equal(t, res.callsLines[0], res.callsLines[1])
+	assert.Contains(t, res.callsLines[1], "--output-schema /s.json")
+	assert.NotContains(t, res.callsLines[1], "resume")
+	assert.Contains(t, res.stderr, "starting over")
+}
+
+func TestWrapperScript_StructuredRetryNeedsNoThreadID(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{
+		scenario: "quota-no-thread-then-success",
+		options:  structuredOptions,
+		extraEnv: []string{envNoBackoff},
+	})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Equal(t, res.callsLines[0], res.callsLines[1])
+}
+
+func TestWrapperScript_UnstructuredResumeCarriesSandbox(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{
+		scenario: scenarioQuotaThenSuccess,
+		options:  []string{optSandbox, readOnlySandbox, optConfig, webSearchDisabled},
+		extraEnv: []string{envNoBackoff},
+	})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Equal(t,
+		`exec resume THREAD-1 --json -m gpt-test --skip-git-repo-check -c sandbox_mode="read-only" -c web_search="disabled" continue`,
+		res.callsLines[1])
+}
+
+func TestWrapperScript_DefaultSandboxUnchanged(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{scenario: scenarioQuotaThenSuccess, extraEnv: []string{envNoBackoff}})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 2)
+	assert.Contains(t, res.callsLines[0], "exec --json -s danger-full-access --skip-git-repo-check -C ")
+	assert.NotContains(t, res.callsLines[0], "--output-schema")
+	assert.NotContains(t, res.callsLines[0], " -c ")
+	assert.Equal(t, "exec resume THREAD-1 --json -m gpt-test --skip-git-repo-check continue", res.callsLines[1])
+}
+
+func TestWrapperScript_PromptLikeOptionIsPositional(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{scenario: scenarioSuccess, prompt: "--sandbox read-only"})
+
+	assert.Equal(t, 0, res.exitCode)
+	require.Len(t, res.callsLines, 1)
+	assert.Contains(t, res.callsLines[0], "-s danger-full-access")
+	assert.Contains(t, res.callsLines[0], "-- --sandbox read-only")
+}
+
+func TestWrapperScript_UnknownOptionExits2(t *testing.T) {
+	requireTools(t)
+	res := runCodexWrapperOpts(t, codexWrapperOpts{scenario: scenarioSuccess, options: []string{"--bogus", "x"}})
+
+	assert.Equal(t, 2, res.exitCode)
+	assert.Empty(t, res.callsLines)
+	assert.Contains(t, res.stderr, "codex-retry:")
+	assert.Contains(t, res.stderr, "--bogus")
 }

@@ -60,3 +60,10 @@ func ResolveModel(name string) (ModelName, error) {
 	}
 	return "", fmt.Errorf("model %q %w (%v)", name, ErrUnknownModel, Models)
 }
+
+// modelTiers is the cheap/strong pair for multi-stage reviews: the
+// cheapest catalogue model for routing, lenses and clustering, and the
+// default model for the main finder and verifier.
+var modelTiers = agents.ModelTiers{Cheap: ModelGPT6Luna, Strong: DefaultModel}
+
+func (codexAgent) ModelTiers() agents.ModelTiers { return modelTiers }

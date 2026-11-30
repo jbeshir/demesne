@@ -58,6 +58,12 @@ func (claudeCodeAgent) ResolveModel(name string) (ModelName, error) {
 func (claudeCodeAgent) Models() []ModelName { return Models }
 
 func (claudeCodeAgent) Command(prompt string, model ModelName) []string {
+	return printArgs(prompt, model)
+}
+
+// printArgs is the argv shared by Command and StructuredCommand: a headless
+// claude run through the retry wrapper, streaming its events to stdout.
+func printArgs(prompt string, model ModelName) []string {
 	return []string{
 		// node retryScriptPath claude: the wrapper relaunches claude on quota
 		// exhaustion; everything from argv[2] ("claude") on is the command

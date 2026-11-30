@@ -6,8 +6,10 @@ Get the current status of a background sandbox job.
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `job_id` | string | yes | — | Job ID returned by a background `sandbox_script`, `sandbox_agent`, or `sandbox_research` call. |
+| `job_id` | string | yes | — | Job ID returned by a background `sandbox_script`, `sandbox_agent`, `sandbox_research`, or `sandbox_code_review` call. |
 | `include_stdout_tail` | boolean | no | `false` | Include the existing bounded tail of captured stdout. |
+
+The stdout tail is the tail of the job's primary output file: `stdout.log` for `sandbox_script`, `transcript.jsonl` for `sandbox_agent` and `sandbox_research`, and `progress.log` (one line per review stage event) for `sandbox_code_review`.
 
 ## Annotations
 

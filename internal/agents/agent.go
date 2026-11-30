@@ -11,6 +11,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -47,6 +48,33 @@ var ErrUnknownAgent = errors.New("is not registered")
 // distinguish this from operational (infra) errors without inspecting
 // the text.
 var ErrUnknownModel = errors.New("unknown model")
+
+// ErrNoStructuredOutput is the sentinel StructuredOutput returns when a
+// one-shot run's transcript carries no answer that parses as JSON.
+var ErrNoStructuredOutput = errors.New("agent produced no structured output")
+
+// ErrAgentRunFailed is the sentinel StructuredOutput wraps when the agent
+// CLI itself reported the run as failed (e.g. an auth or turn failure).
+var ErrAgentRunFailed = errors.New("agent reported a failed run")
+
+// StructuredRequest describes a one-shot, read-only agent run whose final
+// answer must conform to a JSON Schema. Long material belongs in files the
+// prompt names; the prompt itself travels on argv.
+type StructuredRequest struct {
+	Prompt string
+	Model  ModelName
+	// Schema is the compact JSON Schema document, for CLIs that take it inline.
+	Schema json.RawMessage
+	// SchemaPath is the in-sandbox path of the same schema, for CLIs that take a file.
+	SchemaPath string
+}
+
+// ModelTiers is a provider's cheap/strong model pair for multi-stage runs
+// that spend the strong model only where it pays.
+type ModelTiers struct {
+	Cheap  ModelName
+	Strong ModelName
+}
 
 // OutputContract captures an optional "definition of done" supplied by the caller to scope the
 // agent's terminating handoff: where to write the artefact, what shape it should take, and which
@@ -163,6 +191,21 @@ type Agent interface {
 
 	// Command is the argv the runner should execute inside the sandbox.
 	Command(prompt string, model ModelName) []string
+
+	// StructuredCommand is the argv for a one-shot, read-only, web-less run
+	// whose final answer conforms to req.Schema. It runs through the same
+	// config dir, wrapper and EnvVars as Command.
+	StructuredCommand(req StructuredRequest) []string
+
+	// StructuredOutput extracts the schema-conforming JSON answer from the
+	// stdout transcript of a StructuredCommand run. It returns an error
+	// wrapping ErrAgentRunFailed when the CLI reported failure, or
+	// ErrNoStructuredOutput when no JSON answer is present.
+	StructuredOutput(transcript []byte) (json.RawMessage, error)
+
+	// ModelTiers is the cheap/strong model pair used by multi-stage reviews.
+	// Both models are members of Models.
+	ModelTiers() ModelTiers
 
 	// EnvVars are the environment variables to set on the command. Keys
 	// are env var names; values are literal values to inject. Each

@@ -21,6 +21,7 @@ Ask your agent to run through demesne:
 - **Offline interactive-fiction build/playtest** — compile a Twine story and playtest it headlessly via the demesne-built `twine` image (Tweego + Twine story formats + Chromium, works at `egress=none`). [Reference](docs/reference/configuration.md#container-images)
 - **Offline HTML5-game build/playtest** — build and playtest a web game via the demesne-built `webgamedev` image (a warm Phaser + Vite + TypeScript template + Chromium, works at `egress=none`). [Reference](docs/reference/configuration.md#container-images)
 - **Long-running research with open internet** — spawn a research agent with unrestricted outbound access. [Reference](docs/reference/tools/sandbox_research.md)
+- **Code review of a branch** — review a git change in a host repository and get ranked, structured findings, with dependency source and fetched official docs and release notes available to the reviewers. [Reference](docs/reference/tools/sandbox_code_review.md)
 - **Delegated coding-agent tasks** — hand off a prompt to a sub-agent running inside a sandbox. [Example](examples/sandbox-agent-hello/)
 - **Persistent sessions** — create a sandbox, run multiple commands, upload/download files, then destroy it. [Example](examples/persistent-session/)
 - **Multi-agent orchestration** — the orchestrator agent is itself a containerised run that spawns child sandboxes for its workers and verifier, dispatching tasks and judging results across the tree. [Example](examples/sandbox-agent-verifier/)
@@ -62,10 +63,11 @@ For the full walkthrough, see [Quickstart](docs/tutorial/quickstart.md).
 | `sandbox_destroy`  | Kill an existing sandbox. Host output dir is preserved.                                                                                                                                                                                     | [ref](docs/reference/tools/sandbox_destroy.md) |
 | `sandbox_agent`    | Run an AI coding agent in a fresh sandbox against a caller-supplied prompt. Provider is inferred from `model` (defaults to the first enabled provider with configured credentials, Codex-first). Outbound HTTPS is restricted to the vendor proxy. Returns exit code, stdout, stderr, the `/out` host path, and the (indicative) cost summary. | [ref](docs/reference/tools/sandbox_agent.md) |
 | `sandbox_research` | Run a long-running research agent with no input mounts and unrestricted outbound internet access. Returns exit code, stdout, stderr, the `/out` host path, and the (indicative) cost summary.                                              | [ref](docs/reference/tools/sandbox_research.md) |
+| `sandbox_code_review` | Review a git change (`base..head`) in a host repository, mounted read-only. One sandbox runs every stage as a one-shot, read-only agent CLI call through the vendor proxy (`quick`, `standard` or `deep` mode; `deep` adds router-selected lenses, clustering and a refute verifier). Fetches reference URLs and changed dependencies' docs through isolated research jobs (`fetch_docs`). Returns ranked findings, REVIEW.md, the `/out` host path, and the (indicative) cost summary. | [ref](docs/reference/tools/sandbox_code_review.md) |
 
 ### Background / async jobs
 
-All three spawn tools (`sandbox_script`, `sandbox_agent`, `sandbox_research`) accept an optional `background: true` parameter. When set, the tool returns immediately with `{job_id, status: "running"}` instead of blocking. Use the complementary job-control tools to manage the run:
+All four spawn tools (`sandbox_script`, `sandbox_agent`, `sandbox_research`, `sandbox_code_review`) accept an optional `background: true` parameter. When set, the tool returns immediately with `{job_id, status: "running"}` instead of blocking. Use the complementary job-control tools to manage the run:
 
 | Tool | Description |
 |------|-------------|

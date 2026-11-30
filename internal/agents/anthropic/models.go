@@ -55,3 +55,9 @@ func ResolveModel(name string) (ModelName, error) {
 	}
 	return "", fmt.Errorf("model %q %w (%v)", name, ErrUnknownModel, Models)
 }
+
+// modelTiers is the cheap/strong pair for multi-stage reviews: sonnet for
+// routing, lenses and clustering; opus for the main finder and verifier.
+var modelTiers = agents.ModelTiers{Cheap: ModelSonnet, Strong: ModelOpus}
+
+func (claudeCodeAgent) ModelTiers() agents.ModelTiers { return modelTiers }

@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lenses", "rationale"],
+  "properties": {
+    "lenses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["logic", "error-handling", "concurrency", "security", "contract", "resources", "integration"]
+      }
+    },
+    "rationale": {"type": "string"}
+  }
+}

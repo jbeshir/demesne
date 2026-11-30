@@ -143,7 +143,7 @@ func TestChildMCPServer_Catalogue(t *testing.T) {
 	for _, want := range []string{
 		ToolSandboxScript, ToolSandboxAgent, ToolSandboxResearch,
 		ToolSandboxStatus, ToolSandboxWait, ToolSandboxCancel,
-		ToolSandboxCreate, ToolSandboxExec, ToolSandboxDestroy,
+		ToolSandboxCreate, ToolSandboxExec, ToolSandboxDestroy, ToolChildCodeReview,
 	} {
 		assert.True(t, got[want], "missing tool %q", want)
 	}
@@ -332,8 +332,8 @@ func TestHandleChildCreate_RejectsOpenEgress(t *testing.T) {
 }
 
 // TestChildMCPServer_BackgroundParamPresent verifies that sandbox_script,
-// sandbox_agent, and sandbox_research in the child catalogue each expose a
-// "background" boolean property (phase02 feature).
+// sandbox_agent, sandbox_research and code_review in the child catalogue
+// each expose a "background" boolean property.
 func TestChildMCPServer_BackgroundParamPresent(t *testing.T) {
 	r := NewRunner(Config{})
 	_, tools, _ := r.ChildMCPServer()
@@ -343,7 +343,7 @@ func TestChildMCPServer_BackgroundParamPresent(t *testing.T) {
 		byName[tl.Name] = tl
 	}
 
-	for _, toolName := range []string{ToolSandboxScript, ToolSandboxAgent, ToolSandboxResearch} {
+	for _, toolName := range []string{ToolSandboxScript, ToolSandboxAgent, ToolSandboxResearch, ToolChildCodeReview} {
 		tl, ok := byName[toolName]
 		require.True(t, ok, "tool %q not in child catalogue", toolName)
 		background, hasBg := tl.InputSchema.Properties[childParamBackground].(map[string]any)

@@ -285,7 +285,7 @@ func TestHandleSandboxCancel_JobNotFound(t *testing.T) {
 
 // TestAsyncToolRegistration mirrors agent_enum_test.go: asserts sandbox_status,
 // sandbox_wait, and sandbox_cancel appear in the registered tool catalogue, and
-// that sandbox_script/agent/research each expose a "background" property.
+// that sandbox_script/agent/research/code_review each expose a "background" property.
 func TestAsyncToolRegistration(t *testing.T) {
 	s := NewServer(&fakeRunner{})
 	tools := s.mcpServer.ListTools()
@@ -303,6 +303,7 @@ func TestAsyncToolRegistration(t *testing.T) {
 		sandbox.ToolSandboxScript,
 		sandbox.ToolSandboxAgent,
 		sandbox.ToolSandboxResearch,
+		sandbox.ToolSandboxCodeReview,
 	} {
 		st, ok := tools[toolName]
 		require.True(t, ok, "tool %q not registered", toolName)

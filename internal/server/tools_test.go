@@ -95,6 +95,16 @@ type fakeRunner struct {
 	cancelResult sandbox.CancelResult
 	cancelErr    error
 
+	// CodeReview / StartCodeReview injectable return values and call captures.
+	codeReviewCalls       int
+	gotCodeReviewReq      sandbox.CodeReviewRequest
+	codeReviewRes         sandbox.CodeReviewResult
+	codeReviewErr         error
+	startCodeReviewCalls  int
+	gotStartCodeReviewReq sandbox.CodeReviewRequest
+	startCodeReviewJobID  sandbox.JobID
+	startCodeReviewErr    error
+
 	// UsageReport injectable return values and call captures.
 	usageReportCalls  int
 	gotUsageReportReq sandbox.UsageReportRequest
@@ -181,6 +191,20 @@ func (f *fakeRunner) StartResearch(req sandbox.ResearchRequest, notify sandbox.T
 		return f.startResearchJobID
 	}
 	return "fake-job-research"
+}
+
+func (f *fakeRunner) CodeReview(_ context.Context, req sandbox.CodeReviewRequest) (sandbox.CodeReviewResult, error) {
+	f.codeReviewCalls++
+	f.gotCodeReviewReq = req
+	return f.codeReviewRes, f.codeReviewErr
+}
+
+func (f *fakeRunner) StartCodeReview(
+	req sandbox.CodeReviewRequest, _ sandbox.TerminalNotifier,
+) (sandbox.JobID, error) {
+	f.startCodeReviewCalls++
+	f.gotStartCodeReviewReq = req
+	return f.startCodeReviewJobID, f.startCodeReviewErr
 }
 
 func (f *fakeRunner) Status(req sandbox.StatusRequest) (sandbox.StatusResult, error) {

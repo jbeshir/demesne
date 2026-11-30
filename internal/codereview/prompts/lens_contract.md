@@ -1,0 +1,3 @@
+# Lens: contracts and cross-file consistency (id: `contract`)
+
+The change breaks an agreement between pieces of code: a function, type, API, schema, config key, event or message whose definition changed but whose callers, implementers, serializers, migrations, tests, docs or other consumers were not updated (or vice versa); changed files that disagree with each other; code that does not do what its name, docstring or comment says it does; a breaking change to a public/exported API or wire format without handling; a value whose type/shape/units no longer match what the consumer expects. Search the repository for the consumers — cite the specific affected call sites.
