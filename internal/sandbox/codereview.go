@@ -29,6 +29,32 @@ const (
 	reviewResultLimit = stdoutResultLimit
 )
 
+// BaseDescription describes the base parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const BaseDescription = "Base revision. Defaults to the merge-base of head with the default branch " +
+	"(origin/HEAD, else main, else master); required when none resolves."
+
+// HeadDescription describes the head parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const HeadDescription = "Head revision. Defaults to HEAD."
+
+// ModeDescription describes the mode parameter of the host
+// sandbox_code_review and in-sandbox code_review tools. It is the one place
+// that names each provider's cheap and strong tier models.
+const ModeDescription = "Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; " +
+	"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected " +
+	"lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code " +
+	"sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."
+
+// InstructionsDescription describes the instructions parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const InstructionsDescription = "Optional repo-relative path to review rules (e.g. CLAUDE.md) that finders " +
+	"treat as the project's standards."
+
+// DesignDescription describes the design parameter of the host
+// sandbox_code_review and in-sandbox code_review tools.
+const DesignDescription = "Run the advisory design finder (standard and deep modes). Defaults to true."
+
 // FetchDocsDescription describes the fetch_docs parameter of the host
 // sandbox_code_review and in-sandbox code_review tools.
 const FetchDocsDescription = "Fetch external docs with isolated research jobs (open egress, no repository " +

@@ -29,9 +29,8 @@ credentials: pnpm and yarn are never run (their repository config can
 execute repository code), so their lockfiles are recorded as skipped.
 
 Modes:
-  quick     one generalist finder on the provider's cheap tier (tiers are
-            per provider: claude-code sonnet / opus, codex gpt-6-luna /
-            gpt-6.1-sol)
+  quick     one generalist finder on the provider's cheap tier (the 'mode'
+            parameter names each provider's tiers)
   standard  (default) the generalist on the strong tier, plus an advisory
             design finder when 'design' is true (the default)
   deep      the standard finders, plus cheap-tier lenses (logic,
@@ -88,27 +87,15 @@ func codeReviewTool(modelOpt mcp.ToolOption, allowed []string) mcp.Tool {
 			mcp.Description("Host directory of the git repository to review, mounted read-only. "+
 				allowedPathsClause(allowed)),
 		),
-		mcp.WithString(paramBase,
-			mcp.Description("Base revision. Defaults to the merge-base of head with the default branch "+
-				"(origin/HEAD, else main, else master); required when none resolves."),
-		),
-		mcp.WithString(paramHead, mcp.Description("Head revision. Defaults to HEAD.")),
+		mcp.WithString(paramBase, mcp.Description(sandbox.BaseDescription)),
+		mcp.WithString(paramHead, mcp.Description(sandbox.HeadDescription)),
 		mcp.WithString(paramMode,
-			mcp.Description("Review depth: 'quick' (one cheap-tier generalist finder), 'standard' (default; "+
-				"strong-tier generalist plus the advisory design finder) or 'deep' (standard plus router-selected "+
-				"lenses, clustering and a refute verifier per cluster). Tiers are per provider: claude-code "+
-				"sonnet (cheap) / opus (strong), codex gpt-6-luna / gpt-6.1-sol."),
+			mcp.Description(sandbox.ModeDescription),
 			mcp.Enum(string(codereview.ModeQuick), string(codereview.ModeStandard), string(codereview.ModeDeep)),
 		),
 		modelOpt,
-		mcp.WithString(paramInstructions,
-			mcp.Description("Optional repo-relative path to review rules (e.g. CLAUDE.md) that finders treat as "+
-				"the project's standards."),
-		),
-		mcp.WithBoolean(paramDesign,
-			mcp.Description("Run the advisory design finder (standard and deep modes). Defaults to true."),
-			mcp.DefaultBool(true),
-		),
+		mcp.WithString(paramInstructions, mcp.Description(sandbox.InstructionsDescription)),
+		mcp.WithBoolean(paramDesign, mcp.Description(sandbox.DesignDescription), mcp.DefaultBool(true)),
 		mcp.WithArray(paramReferences,
 			mcp.Description(sandbox.ReferencesDescription),
 			mcp.Items(stringArrayItems()),
