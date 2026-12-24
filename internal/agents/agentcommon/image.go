@@ -21,6 +21,7 @@ type ImageBuilder struct {
 	Repo       string // local image name, e.g. "demesne-claude-code"
 	TmpPrefix  string // os.MkdirTemp pattern, e.g. "demesne-anthropic-build-*"
 	Dockerfile []byte // embedded Dockerfile contents
+	Target     string // stage to build, empty for the last; not in the tag, so each target needs its own Repo
 
 	// BuildArgs, if set, is called at Ensure time to resolve --build-arg
 	// values for the build (e.g. a host-detected tool version). The
@@ -68,6 +69,9 @@ func (b *ImageBuilder) Ensure(ctx context.Context) (string, error) {
 	buildArgs := []string{"build"}
 	for _, k := range sortedKeys(args) {
 		buildArgs = append(buildArgs, "--build-arg", k+"="+args[k])
+	}
+	if b.Target != "" {
+		buildArgs = append(buildArgs, "--target", b.Target)
 	}
 	buildArgs = append(buildArgs, "-t", ref, dir)
 	build := dockerCommand(ctx, buildArgs...)

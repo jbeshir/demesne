@@ -21,6 +21,7 @@ import (
 	"github.com/jbeshir/demesne/internal/sandbox/mediaimage"
 	"github.com/jbeshir/demesne/internal/sandbox/twineimage"
 	"github.com/jbeshir/demesne/internal/sandbox/webgamedevimage"
+	"github.com/jbeshir/demesne/internal/sandbox/wineimage"
 	"github.com/jbeshir/demesne/internal/sidecar"
 )
 
@@ -296,46 +297,36 @@ func (r *Runner) launchSandbox(
 	return nil, fmt.Errorf("create sandbox: unexpected loop exit")
 }
 
+// localImages maps the locally-built image names to the functions that build
+// them on first use and return their refs.
+var localImages = map[string]func(context.Context) (string, error){
+	imageBrowser:    browserimage.Ensure,
+	imageMedia:      mediaimage.Ensure,
+	imageTwine:      twineimage.Ensure,
+	imageWebgamedev: webgamedevimage.Ensure,
+	imageWine:       wineimage.Ensure,
+	imageWineVC9:    wineimage.EnsureVC9,
+}
+
 // resolveImage turns a friendly image name into a concrete container ref.
-// The locally-built "browser", "media", "twine", and "webgamedev" images are
-// built lazily on first use via their builder packages; all other
-// (pull-based) names — and the empty name, which resolves to DefaultImage —
-// go through staticImageURI.
+// Names in localImages are built lazily on first use; all other (pull-based)
+// names — and the empty name, which resolves to DefaultImage — go through
+// staticImageURI.
 //
-// Both builds run on the host docker daemon. Both host and nested callers
-// reach this same path (nested child tool calls are tunneled back to the
-// host runner), so the locally-built images are available to in-sandbox
-// pipelines too.
+// Builds run on the host docker daemon. Both host and nested callers reach
+// this same path (nested child tool calls are tunneled back to the host
+// runner), so the locally-built images are available to in-sandbox pipelines
+// too.
 func (r *Runner) resolveImage(ctx context.Context, name string) (ImageURI, error) {
-	if name == imageBrowser {
-		ref, err := browserimage.Ensure(ctx)
-		if err != nil {
-			return "", fmt.Errorf("ensure browser image: %w", err)
-		}
-		return ImageURI(ref), nil
+	ensure, ok := localImages[name]
+	if !ok {
+		return staticImageURI(name)
 	}
-	if name == imageMedia {
-		ref, err := mediaimage.Ensure(ctx)
-		if err != nil {
-			return "", fmt.Errorf("ensure media image: %w", err)
-		}
-		return ImageURI(ref), nil
+	ref, err := ensure(ctx)
+	if err != nil {
+		return "", fmt.Errorf("ensure %s image: %w", name, err)
 	}
-	if name == imageTwine {
-		ref, err := twineimage.Ensure(ctx)
-		if err != nil {
-			return "", fmt.Errorf("ensure twine image: %w", err)
-		}
-		return ImageURI(ref), nil
-	}
-	if name == imageWebgamedev {
-		ref, err := webgamedevimage.Ensure(ctx)
-		if err != nil {
-			return "", fmt.Errorf("ensure webgamedev image: %w", err)
-		}
-		return ImageURI(ref), nil
-	}
-	return staticImageURI(name)
+	return ImageURI(ref), nil
 }
 
 // sandboxPrepOptions captures everything prepareSandbox needs. Used by
