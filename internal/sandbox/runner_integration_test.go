@@ -665,16 +665,16 @@ func TestRunner_Integration_WebgamedevImageHasTemplate(t *testing.T) {
 	assert.Contains(t, res.Stdout, "template-ok")
 }
 
-// TestRunner_Integration_WineImageBuildsWindowsBinary proves the wine image
+// TestRunner_Integration_WineVC9ImageBuildsWindowsBinary proves the wine-vc9 image
 // can compile, link and run a 32-bit Windows program against the VC9 and SDK
 // 7.0 headers and libs, all at egress=none with no input mounts. Lazily
-// builds the demesne-wine image on first run (which downloads about 2 GB);
+// builds the demesne-wine-vc9 image on first run (which downloads about 2 GB);
 // subsequent runs reuse the cached layer.
-func TestRunner_Integration_WineImageBuildsWindowsBinary(t *testing.T) {
+func TestRunner_Integration_WineVC9ImageBuildsWindowsBinary(t *testing.T) {
 	runner := integrationRunner(t)
 
 	res, err := runner.RunScript(context.Background(), ScriptRequest{
-		Image:  "wine",
+		Image:  "wine-vc9",
 		Egress: EgressNone,
 		Command: `cat > main.cpp <<'SRC'
 #include <windows.h>
@@ -689,4 +689,39 @@ wine clang-cl.exe -m32 -fms-compatibility-version=15 /Zc:sizedDealloc- /nologo /
 	require.NoError(t, err)
 	assert.Equal(t, 0, res.ExitCode, "stdout=%q stderr=%q", res.Stdout, res.Stderr)
 	assert.Contains(t, res.Stdout, "pointer=4 tick=1")
+}
+
+// TestRunner_Integration_WineImageBuildsWithCMake proves the wine image can
+// configure, build and run 64- and 32-bit Windows programs with CMake and
+// MinGW-w64 at egress=none. Lazily builds the demesne-wine image on first run.
+func TestRunner_Integration_WineImageBuildsWithCMake(t *testing.T) {
+	runner := integrationRunner(t)
+
+	res, err := runner.RunScript(context.Background(), ScriptRequest{
+		Image:  "wine",
+		Egress: EgressNone,
+		Command: `set -e
+cat > main.cpp <<'SRC'
+#include <windows.h>
+#include <cstdio>
+#include <optional>
+int main() { std::optional<int> bits = 8 * sizeof(void*); printf("bits=%d tick=%d\n", *bits, GetTickCount() != 0); }
+SRC
+cat > CMakeLists.txt <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(demo CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_executable(demo main.cpp)
+target_link_options(demo PRIVATE -static)
+CMAKE
+for arch in x86_64 i686; do
+  cmake -G Ninja -B "$arch" -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER="$arch-w64-mingw32-g++" >/dev/null
+  cmake --build "$arch" >/dev/null
+  wine "$arch/demo.exe"
+done`,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode, "stdout=%q stderr=%q", res.Stdout, res.Stderr)
+	assert.Contains(t, res.Stdout, "bits=64 tick=1")
+	assert.Contains(t, res.Stdout, "bits=32 tick=1")
 }

@@ -586,9 +586,10 @@ const childImageDescription = "Container image: 'node', 'python', 'go', 'anacond
 	"Chromium for offline interactive-fiction build/playtest; the host builds it on first use, so " +
 	"the first call is slow), 'webgamedev' (a warm Phaser + Vite + TypeScript template + " +
 	"Chromium for offline HTML5-game build/playtest; the host builds it on first use, so the first " +
-	"call is slow), or 'wine' (Wine + clang-cl/lld-link + Visual C++ 2008 and Windows SDK 7.0 for " +
-	"building and running 32-bit Windows binaries; the host builds it on first use, so the first call " +
-	"is slow)."
+	"call is slow), 'wine' (Wine + MinGW-w64 and native GCC + CMake/Ninja/Make for building Windows " +
+	"programs and running them; the host builds it on first use, so the first call is slow), or " +
+	"'wine-vc9' ('wine' plus clang-cl/lld-link + Visual C++ 2008 and Windows SDK 7.0 for 32-bit " +
+	"programs that need the VC9 runtime; the host builds it on first use, so the first call is slow)."
 
 const childEgressDescription = "Outbound policy: 'package-managers' (default) or 'none'."
 

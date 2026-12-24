@@ -2,6 +2,54 @@
 # changes the embedded-Dockerfile content hash and forces a rebuild.
 ARG DEBIAN_TAG=trixie-slim
 
+# The general image: build Windows programs with MinGW and run them, or any
+# other Windows program, under Wine. It comes before the VC9 stages so that
+# builders which run every stage up to the target don't download those.
+FROM debian:${DEBIAN_TAG} AS wine
+
+RUN dpkg --add-architecture i386 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        cmake \
+        g++ \
+        g++-mingw-w64-i686-posix \
+        g++-mingw-w64-x86-64-posix \
+        git \
+        make \
+        ninja-build \
+        python3 \
+        wine \
+        wine32:i386 \
+        wine64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# The empty mscoree/mshtml overrides stop Wine offering to download Mono and
+# Gecko, which would hang a sandbox with no egress.
+ENV WINEPREFIX=/opt/wine \
+    WINEDEBUG=-all \
+    WINEDLLOVERRIDES="mscoree=;mshtml="
+
+# Repositories are mounted with another owner, which git otherwise refuses.
+# Environment config reaches both the Linux and the Windows git.
+ENV GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=safe.directory \
+    GIT_CONFIG_VALUE_0=*
+
+RUN wineboot --init && wineserver --wait
+
+# Compile and run a program for each architecture, so a broken toolchain fails
+# the image build rather than the first sandbox that uses it.
+RUN set -eux; \
+    cd /tmp; \
+    printf '#include <windows.h>\n#include <cstdio>\n#include <vector>\nint main() { std::vector<int> v(3, 14); printf("%%d %%d\\n", v[0] * (int)v.size(), (int)sizeof(void*)); return GetTickCount() == 0; }\n' > smoke.cpp; \
+    x86_64-w64-mingw32-g++ -static smoke.cpp -o smoke64.exe; \
+    i686-w64-mingw32-g++ -static smoke.cpp -o smoke32.exe; \
+    wine smoke64.exe | tr -d '\r' | grep -Fx '42 8'; \
+    wine smoke32.exe | tr -d '\r' | grep -Fx '42 4'; \
+    wineserver --wait; \
+    rm -f smoke*
+
 # The fetch stage keeps the 1.5 GB SDK ISO and the archives out of the final
 # image.
 FROM debian:${DEBIAN_TAG} AS fetch
@@ -78,35 +126,11 @@ RUN set -eux; \
     unzip -q /tmp/mingit.zip -d /opt/git; \
     rm /tmp/mingit.zip
 
-FROM debian:${DEBIAN_TAG}
+# The general image plus Visual C++ 2008 (VC9), for programs that must link
+# against its runtime.
+FROM wine AS wine-vc9
 
-# wine32 runs the 32-bit binaries this toolchain produces; the toolchain
-# itself is 64-bit.
-RUN dpkg --add-architecture i386 \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        git \
-        python3 \
-        wine \
-        wine32:i386 \
-        wine64 \
-    && rm -rf /var/lib/apt/lists/*
-
-# The empty mscoree/mshtml overrides stop Wine offering to download Mono and
-# Gecko, which would hang a sandbox with no egress.
-ENV WINEPREFIX=/opt/wine \
-    WINEDEBUG=-all \
-    WINEDLLOVERRIDES="mscoree=;mshtml=" \
-    WINEPATH="C:\\tools\\llvm\\bin;C:\\Program Files\\Python311;C:\\Git\\cmd"
-
-# Repositories are mounted with another owner, which git otherwise refuses.
-# Environment config reaches both the Linux and the Windows git.
-ENV GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0=safe.directory \
-    GIT_CONFIG_VALUE_0=*
-
-RUN wineboot --init && wineserver --wait
+ENV WINEPATH="C:\\tools\\llvm\\bin;C:\\Program Files\\Python311;C:\\Git\\cmd"
 
 COPY --from=fetch /opt/llvm /opt/wine/drive_c/tools/llvm
 COPY --from=fetch ["/opt/python/", "/opt/wine/drive_c/Program Files/Python311/"]
@@ -117,8 +141,6 @@ COPY --from=fetch ["/opt/vc9/WinSDK/", "/opt/wine/drive_c/Program Files/Microsof
 # Build scripts written for SDK 7.1 find the 7.0 headers and libs here.
 RUN ln -s v7.0 "/opt/wine/drive_c/Program Files/Microsoft SDKs/Windows/v7.1"
 
-# Compile, link and run a 32-bit program, so a broken toolchain fails the
-# image build rather than the first sandbox that uses it.
 # The compatibility flags stop clang emitting calls the VC9 runtime lacks.
 RUN set -eux; \
     cd /tmp; \

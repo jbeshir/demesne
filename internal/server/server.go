@@ -540,8 +540,10 @@ const imageParamDescription = "Container image. One of: 'node' (node:22), " +
 	"offline interactive-fiction build/playtest, built lazily on first use), " +
 	"'webgamedev' (demesne-built; warm Phaser + Vite + TypeScript template + " +
 	"Chromium for offline HTML5-game build/playtest, built lazily on first use), " +
-	"'wine' (demesne-built; Wine + clang-cl/lld-link + Visual C++ 2008 and Windows SDK 7.0 " +
-	"for building and running 32-bit Windows binaries, built lazily on first use)."
+	"'wine' (demesne-built; Wine + MinGW-w64 and native GCC + CMake/Ninja/Make for building " +
+	"Windows programs and running them, built lazily on first use), " +
+	"'wine-vc9' (demesne-built; 'wine' plus clang-cl/lld-link + Visual C++ 2008 and Windows SDK 7.0 " +
+	"for 32-bit programs that need the VC9 runtime, built lazily on first use)."
 
 const egressParamDescription = "Outbound network policy. 'package-managers' (default) allows " +
 	"npm, PyPI, and conda registries; 'none' denies all egress."

@@ -23,6 +23,7 @@ const (
 	imageTwine      = "twine"
 	imageWebgamedev = "webgamedev"
 	imageWine       = "wine"
+	imageWineVC9    = "wine-vc9"
 )
 
 // DefaultImage is the image used when the caller does not specify one.
@@ -32,8 +33,8 @@ const imageAnaconda = "continuumio/anaconda3:latest"
 
 // Images maps the pull-based friendly names to concrete container image
 // references. Locally-built images (browser, media, twine, webgamedev,
-// wine) are not here — the runner routes them to their builder package so they build
-// lazily.
+// wine, wine-vc9) are not here — the runner routes them to their builder
+// package so they build lazily.
 var Images = map[string]string{
 	imageNode:    "node:22",
 	imagePython:  "python:3.12",
@@ -48,12 +49,12 @@ var Images = map[string]string{
 // error so callers see the full allowlist, not just the static names.
 var allowedImageNames = []string{
 	imageNode, imagePython, DefaultImage, imageGo,
-	imageBrowser, imageMedia, imageTwine, imageWebgamedev, imageWine,
+	imageBrowser, imageMedia, imageTwine, imageWebgamedev, imageWine, imageWineVC9,
 }
 
 // staticImageURI resolves a pull-based friendly name to its image URI.
 // An empty name resolves to DefaultImage. The locally-built "browser",
-// "media", "twine", "webgamedev", and "wine" names are not handled here;
+// "media", "twine", "webgamedev", "wine", and "wine-vc9" names are not handled here;
 // (*Runner).resolveImage routes them to their builders before reaching this
 // function.
 func staticImageURI(name string) (ImageURI, error) {
