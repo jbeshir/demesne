@@ -21,6 +21,7 @@ import (
 	"github.com/jbeshir/demesne/internal/sandbox/mediaimage"
 	"github.com/jbeshir/demesne/internal/sandbox/twineimage"
 	"github.com/jbeshir/demesne/internal/sandbox/webgamedevimage"
+	"github.com/jbeshir/demesne/internal/sandbox/wineimage"
 	"github.com/jbeshir/demesne/internal/sidecar"
 )
 
@@ -297,8 +298,8 @@ func (r *Runner) launchSandbox(
 }
 
 // resolveImage turns a friendly image name into a concrete container ref.
-// The locally-built "browser", "media", "twine", and "webgamedev" images are
-// built lazily on first use via their builder packages; all other
+// The locally-built "browser", "media", "twine", "webgamedev", and "wine" images
+// are built lazily on first use via their builder packages; all other
 // (pull-based) names — and the empty name, which resolves to DefaultImage —
 // go through staticImageURI.
 //
@@ -332,6 +333,13 @@ func (r *Runner) resolveImage(ctx context.Context, name string) (ImageURI, error
 		ref, err := webgamedevimage.Ensure(ctx)
 		if err != nil {
 			return "", fmt.Errorf("ensure webgamedev image: %w", err)
+		}
+		return ImageURI(ref), nil
+	}
+	if name == imageWine {
+		ref, err := wineimage.Ensure(ctx)
+		if err != nil {
+			return "", fmt.Errorf("ensure wine image: %w", err)
 		}
 		return ImageURI(ref), nil
 	}

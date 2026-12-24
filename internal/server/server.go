@@ -539,7 +539,9 @@ const imageParamDescription = "Container image. One of: 'node' (node:22), " +
 	"'twine' (demesne-built; Tweego + Twine story formats + Chromium for " +
 	"offline interactive-fiction build/playtest, built lazily on first use), " +
 	"'webgamedev' (demesne-built; warm Phaser + Vite + TypeScript template + " +
-	"Chromium for offline HTML5-game build/playtest, built lazily on first use)."
+	"Chromium for offline HTML5-game build/playtest, built lazily on first use), " +
+	"'wine' (demesne-built; Wine + clang-cl/lld-link + Visual C++ 2008 and Windows SDK 7.0 " +
+	"for building and running 32-bit Windows binaries, built lazily on first use)."
 
 const egressParamDescription = "Outbound network policy. 'package-managers' (default) allows " +
 	"npm, PyPI, and conda registries; 'none' denies all egress."

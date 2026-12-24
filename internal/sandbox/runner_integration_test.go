@@ -664,3 +664,29 @@ func TestRunner_Integration_WebgamedevImageHasTemplate(t *testing.T) {
 	assert.Equal(t, 0, res.ExitCode, "stdout=%q stderr=%q", res.Stdout, res.Stderr)
 	assert.Contains(t, res.Stdout, "template-ok")
 }
+
+// TestRunner_Integration_WineImageBuildsWindowsBinary proves the wine image
+// can compile, link and run a 32-bit Windows program against the VC9 and SDK
+// 7.0 headers and libs, all at egress=none with no input mounts. Lazily
+// builds the demesne-wine image on first run (which downloads about 2 GB);
+// subsequent runs reuse the cached layer.
+func TestRunner_Integration_WineImageBuildsWindowsBinary(t *testing.T) {
+	runner := integrationRunner(t)
+
+	res, err := runner.RunScript(context.Background(), ScriptRequest{
+		Image:  "wine",
+		Egress: EgressNone,
+		Command: `cat > main.cpp <<'SRC'
+#include <windows.h>
+#include <cstdio>
+int main() { printf("pointer=%d tick=%d\n", (int)sizeof(void*), GetTickCount() != 0); return 0; }
+SRC
+vc='C:\Program Files (x86)\Microsoft Visual Studio 9.0\VC'
+sdk='C:\Program Files\Microsoft SDKs\Windows\v7.0'
+wine clang-cl.exe -m32 -fms-compatibility-version=15 /Zc:sizedDealloc- /nologo /EHsc /MT /imsvc"$sdk\Include" /imsvc"$vc\include" main.cpp /Femain.exe -fuse-ld=lld \
+  /link /LIBPATH:"$sdk\Lib" /LIBPATH:"$vc\lib" && wine main.exe`,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode, "stdout=%q stderr=%q", res.Stdout, res.Stderr)
+	assert.Contains(t, res.Stdout, "pointer=4 tick=1")
+}
